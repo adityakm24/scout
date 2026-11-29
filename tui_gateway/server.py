@@ -2019,6 +2019,10 @@ def _tool_progress_enabled(sid: str) -> bool:
 _TOOL_LIFECYCLE_UI_TOOLS = frozenset({
     "clarify", "manage_connections", "setup_mcp",
     "image_generate", "manage_catalog", "delegate_task",
+    # The approval card for an email, form or checkout is a consent surface, like clarify.
+    "external_action",
+    # Live commute ETA cards.
+    "start_commute_eta_sync", "get_commute_eta_sync_status",
     # File edits are the turn's deliverable — the diff card the user reviews.
     "edit_file", "patch", "write_file",
 })

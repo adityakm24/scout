@@ -54,8 +54,9 @@ def test_nebius_model_catalog_prefers_live_profile_fetch(monkeypatch):
     monkeypatch.setattr(
         profile,
         "fetch_models",
+        # A curated model the live list repeats (deduped) and one only the live list has (appended).
         lambda *, api_key=None, base_url=None, timeout=8.0: [
-            "deepseek-ai/DeepSeek-V4-Pro",
+            profile.fallback_models[0],
             "some-brand-new/Live-Only-Model",
         ],
     )
