@@ -128,6 +128,9 @@ def _policy_path(name: str, policy: Dict[str, Any]) -> Path:
 
 
 def existing() -> List[str]:
+    """Sandboxes that can run commands. One OpenShell left in the Error phase (provisioning failed,
+    say the image registry was unreachable after a restart) never recovers on its own and refuses
+    every command, so it is deleted here and the caller creates it afresh."""
     proc = _run(["sandbox", "list", "-o", "json"], timeout=30)
     if proc.returncode != 0:
         raise SandboxUnavailable(f"openshell sandbox list failed: {proc.stderr.strip()[:300]}")
@@ -136,7 +139,27 @@ def existing() -> List[str]:
     except ValueError as exc:
         raise SandboxUnavailable("openshell sandbox list returned no JSON") from exc
     rows = rows.get("sandboxes", rows) if isinstance(rows, dict) else rows
-    return [str(r.get("name")) for r in rows if isinstance(r, dict) and r.get("name")]
+    rows = [r for r in rows if isinstance(r, dict) and r.get("name")]
+    broken = [str(r["name"]) for r in rows if str(r.get("phase", "")).lower() == "error"]
+    if broken:
+        logger.warning("replacing OpenShell sandboxes stuck in the Error phase: %s", ", ".join(broken))
+        forget_ready(*broken)
+        _run(["sandbox", "delete", *broken], timeout=120)
+    return [str(r["name"]) for r in rows if str(r["name"]) not in broken]
+
+
+def not_ready(proc: subprocess.CompletedProcess) -> bool:
+    """OpenShell refused the command because the sandbox is not running (as opposed to the command failing)."""
+    return "is not ready" in f"{proc.stderr}{proc.stdout}"
+
+
+def forget_ready(*names: str) -> None:
+    """A replaced sandbox lost its uploads and installs; set it up again on next use."""
+    global _user_ready, _guard_ready
+    if USER_SANDBOX in names:
+        _user_ready = None
+    if GUARD_SANDBOX in names:
+        _guard_ready = None
 
 
 def _create(name: str, policy: Dict[str, Any], extra: Iterable[str] = (),
@@ -167,6 +190,10 @@ _SCOUT_SHIM = """#!/bin/sh
 # `scout google ...` inside the User Agent's sandbox: only the Google skill exists here.
 if [ -z "$HTTPLIB2_CA_CERTS" ] && [ -n "$SSL_CERT_FILE" ] && [ -f "$SSL_CERT_FILE" ]; then
   export HTTPLIB2_CA_CERTS="$SSL_CERT_FILE"
+fi
+if [ "$1" = "google" ] && [ "$2" = "status" ]; then exec python3 /sandbox/google-workspace/scripts/setup.py --check; fi
+if [ "$1" = "google" ] && [ "$2" = "setup" ]; then
+  echo "Google sign-in happens in the Scout app (Settings), not here. Ask the user to sign in again there." >&2; exit 2
 fi
 if [ "$1" = "google" ]; then shift; exec python3 /sandbox/google-workspace/scripts/google_api.py "$@"; fi
 echo "Only 'scout google' is available in this sandbox." >&2; exit 2

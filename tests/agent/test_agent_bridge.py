@@ -299,3 +299,57 @@ def test_browser_agent_resolves_user_location_on_demand(monkeypatch):
         "step": 1, "tool": "browser_fill_placeholder", "outcome": "filled",
         "domain": "www.google.com", "target": "USER_LOCATION",
     }
+
+
+def test_a_sandbox_stuck_in_error_is_replaced_not_reused(monkeypatch):
+    """OpenShell leaves a sandbox whose provisioning failed in the Error phase for good; using it
+    fails every command (the User Agent's terminal was down for days in the run logs)."""
+    import subprocess as sp
+
+    from agent.agent_bridge import sandboxes
+
+    listing = {"sandboxes": [{"name": "scout-user", "phase": "Error"}, {"name": "scout-browser", "phase": "Ready"}]}
+    calls = []
+
+    def run(args, **_kw):
+        calls.append(list(args))
+        return sp.CompletedProcess(args, 0, json.dumps(listing) if args[:2] == ["sandbox", "list"] else "", "")
+
+    monkeypatch.setattr(sandboxes, "_run", run)
+    monkeypatch.setattr(sandboxes, "_user_ready", "digest-of-the-broken-one")
+
+    assert sandboxes.existing() == ["scout-browser"]
+    assert ["sandbox", "delete", "scout-user"] in calls
+    assert sandboxes._user_ready is None
+
+
+def test_common_words_for_a_status_are_read_as_the_status():
+    task = parse_browse_task(TASK_ARGS)
+    for word, status in (("success", "done"), ("Completed", "done"), ("error", "failed")):
+        assert parse_browse_outcome(json.dumps({"status": word, "reason": "ok"}), task).status == status
+    with pytest.raises(BridgeError, match="'great'"):
+        parse_browse_outcome(json.dumps({"status": "great", "reason": "ok"}), task)
+
+
+def test_a_command_that_finds_the_sandbox_broken_sets_it_up_again_and_runs_once_more(monkeypatch):
+    import subprocess as sp
+
+    from agent.agent_bridge import sandboxes
+    from agent.nemoclaw_guardrails import OpenShellEnvironment
+
+    ensured, runs = [], []
+    monkeypatch.setattr(sandboxes, "ensure_user_sandbox", lambda: ensured.append(sandboxes._user_ready))
+    monkeypatch.setattr(sandboxes, "_user_ready", "set-up-before-it-broke")
+
+    def exec_in(name, argv, **_kw):
+        runs.append(argv)
+        if len(runs) == 1:
+            return sp.CompletedProcess(argv, 1, "", "sandbox 'scout-user' is not ready (phase: Error)")
+        return sp.CompletedProcess(argv, 0, "hello\n", "")
+
+    monkeypatch.setattr(sandboxes, "exec_in", exec_in)
+
+    out = OpenShellEnvironment(cwd="/sandbox").execute("echo hello")
+
+    assert out["exit_code"] == 0 and out["output"] == "hello\n"
+    assert len(runs) == 2 and ensured == ["set-up-before-it-broke", None]

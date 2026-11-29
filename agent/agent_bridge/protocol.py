@@ -306,6 +306,11 @@ def _check_value(name: str, spec: ResultField, value: Any, task: BrowseTask) -> 
     return None
 
 
+# Words models use for the three statuses. Only these exact words map; anything else is refused.
+_STATUS_SYNONYMS = {"success": "done", "succeeded": "done", "completed": "done", "complete": "done", "ok": "done",
+                    "error": "failed", "failure": "failed"}
+
+
 def parse_browse_outcome(text: str, task: BrowseTask) -> BrowseOutcome:
     """Validate the Browser Agent's final answer against *task*. Unknown keys are refused."""
     obj = _parse_json_object(text)
@@ -313,8 +318,10 @@ def parse_browse_outcome(text: str, task: BrowseTask) -> BrowseOutcome:
     if extra:
         raise BridgeError(f"unexpected keys in the answer: {', '.join(sorted(extra))}")
     status, reason = obj.get("status"), obj.get("reason")
+    if isinstance(status, str):
+        status = _STATUS_SYNONYMS.get(status.strip().lower(), status.strip().lower())
     if status not in STATUSES:
-        raise BridgeError(f"status must be one of: {', '.join(STATUSES)}")
+        raise BridgeError(f"status {str(obj.get('status'))[:20]!r} is not one of: {', '.join(STATUSES)}")
     if reason not in REASONS:
         raise BridgeError(f"reason must be one of: {', '.join(REASONS)}")
 

@@ -306,7 +306,10 @@ def _build_job_prompt(
             ("Script Output", "The following data was collected by a pre-run script. "
                               "Use it as context for your analysis.")
             if success
-            else ("Script Error", "The data-collection script failed. Report this to the user.")
+            else ("Script Error", "The data-collection script failed. Tell the user in one or two plain "
+                                  "sentences what failed and what they can do (from the error below), then "
+                                  "stop. Do not investigate or retry with tools: nothing this job runs can "
+                                  "repair the script, and the next scheduled run tries it again.")
         )
         prompt = _prepend_context_block(prompt, heading, intro, script_output)
         has_injected_data = True

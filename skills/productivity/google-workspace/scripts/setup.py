@@ -115,8 +115,14 @@ def install_deps():
 def _ensure_deps():
     """Let PM check imports and stop if activation needs a new process."""
     if pm is None:
-        print("ERROR: Run this script in the Scout environment; use scout setup first.")
-        sys.exit(1)
+        # Outside Scout's environment (the User Agent's sandbox) the pinned libraries are installed
+        # directly; only their absence is an error.
+        try:
+            import google.oauth2.credentials  # noqa: F401
+        except ImportError:
+            print("ERROR: Run this script in the Scout environment; use scout setup first.")
+            sys.exit(1)
+        return
     try:
         pm.ensure_import("google")
     except Exception as exc:

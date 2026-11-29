@@ -559,12 +559,22 @@ class OpenShellEnvironment:
             _, message = verdict
             return {"output": message, "returncode": 126, "exit_code": 126}
         effective_timeout = timeout or self.timeout
+        argv = ["/bin/sh", "-c", sandboxes.USER_SHELL_ENV + command]
+        workdir = self._sandbox_workdir(cwd or self.cwd)
         try:
             sandboxes.ensure_user_sandbox()
-            proc = sandboxes.exec_in(sandboxes.USER_SANDBOX, ["/bin/sh", "-c", sandboxes.USER_SHELL_ENV + command],
-                                     workdir=self._sandbox_workdir(cwd or self.cwd), timeout=effective_timeout)
+            proc = sandboxes.exec_in(sandboxes.USER_SANDBOX, argv, workdir=workdir, timeout=effective_timeout)
+            if proc.returncode != 0 and sandboxes.not_ready(proc):
+                # It broke after it was last set up (OpenShell restarted, provisioning failed): set it up
+                # again, replacing it if it is stuck, and run the command once more.
+                sandboxes.forget_ready(sandboxes.USER_SANDBOX)
+                sandboxes.ensure_user_sandbox()
+                proc = sandboxes.exec_in(sandboxes.USER_SANDBOX, argv, workdir=workdir, timeout=effective_timeout)
         except sandboxes.SandboxUnavailable as exc:
-            return {"output": f"{exc}. The command was not run on this machine.", "returncode": 127, "exit_code": 127}
+            return {"output": (f"{exc}. The command was not run on this machine. The sandbox is unavailable "
+                               "right now, so terminal, file and code tools will all fail the same way until "
+                               "it recovers: do not retry them in this turn; tell the user instead."),
+                    "returncode": 127, "exit_code": 127}
         output = (proc.stdout or "") + (proc.stderr or "")
         return {"output": output, "returncode": proc.returncode, "exit_code": proc.returncode}
 
