@@ -1,7 +1,6 @@
 import type * as React from 'react'
 
 import { Codicon } from '@/components/ui/codicon'
-import { IS_PHONE } from '@/platform/phone'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -24,6 +23,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
+import { IS_PHONE } from '@/platform/phone'
 
 // One place to define a set of actions and get BOTH a kebab dropdown and a
 // matching right-click context menu — so a row's ⋯ menu and its right-click menu

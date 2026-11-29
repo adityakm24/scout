@@ -420,6 +420,9 @@ describe('message timeline timestamps', () => {
     const { container } = render(<Harness />)
 
     await screen.findByText('done')
+    // The per-step stamps live inside the turn's folded step list.
+    container.querySelector<HTMLElement>('[data-slot="aui_turn-process-disclosure"] button')?.click()
+    await waitFor(() => expect(container.querySelectorAll('[data-slot="timeline-timestamp"]').length).toBeGreaterThan(2))
 
     const stamps = Array.from(container.querySelectorAll('[data-slot="timeline-timestamp"]')).map(node =>
       node.textContent?.trim()

@@ -10,7 +10,6 @@ import {
   Moon,
   Palette,
   Sun,
-  Volume2,
   Wrench
 } from '@/lib/icons'
 import type { ThemeMode } from '@/themes/context'

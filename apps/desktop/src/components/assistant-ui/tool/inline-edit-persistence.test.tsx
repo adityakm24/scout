@@ -148,6 +148,9 @@ it.each(Object.entries(receipts))(
           </ThreadRuntime>
         )
 
+        // A finished turn folds its steps behind one disclosure; open it as a reader would.
+        ui.container.querySelector<HTMLElement>('[data-slot="aui_turn-process-disclosure"] button')?.click()
+
         await waitFor(() => {
           expect(Boolean(ui.container.querySelector('[data-tool-row][data-file-edit]'))).toBe(receipt.changed)
         })

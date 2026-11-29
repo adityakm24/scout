@@ -1,8 +1,8 @@
 import type { GatewayEvent } from '@scout/shared'
 import { useCallback } from 'react'
 
-import { gatewayEventCompletedFileDiff } from '@/lib/gateway-events'
 import { openExternalLink } from '@/lib/external-link'
+import { gatewayEventCompletedFileDiff } from '@/lib/gateway-events'
 import { normalizeOrLocalPreviewTarget } from '@/lib/local-preview'
 import { reachablePreviewUrl } from '@/lib/preview-reach'
 import { IS_PHONE } from '@/platform/phone'

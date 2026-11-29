@@ -54,7 +54,6 @@ import {
 } from './app-version'
 import { runAppInstallerChecker } from './appinstaller-checker'
 import { installApplicationMenuAfterFirstWindow } from './application-menu-startup'
-import { stopBackendChild as stopBackendChildImpl, waitForBackendExit } from './backend-child'
 import { execText } from './backend-claim'
 import { createBackendConnectionState } from './backend-connection-state'
 import { BackendDialClaims } from './backend-dial-claim'

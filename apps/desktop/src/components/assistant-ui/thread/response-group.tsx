@@ -114,7 +114,7 @@ function summarizeSectionProcess(messages: readonly unknown[], indices: readonly
 
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i]
-      if (!part) continue
+      if (!part) {continue}
 
       if (part.type === 'reasoning' && typeof part.text === 'string' && part.text.trim().length > 0) {
         reasoningCount += 1
@@ -185,11 +185,11 @@ function formatActiveToolStatus(toolName: string): string {
   }
   if (toolName.startsWith('mcp__zepto__')) {
     const sub = toolName.slice('mcp__zepto__'.length)
-    if (sub.includes('serviceab') || sub.includes('eta')) return 'Checking Zepto live delivery ETA…'
-    if (sub.includes('address')) return 'Checking saved Zepto addresses…'
-    if (sub.includes('cart')) return 'Updating your Zepto cart…'
-    if (sub.includes('search')) return 'Searching Zepto products…'
-    if (sub.includes('order')) return 'Checking your Zepto order…'
+    if (sub.includes('serviceab') || sub.includes('eta')) {return 'Checking Zepto live delivery ETA…'}
+    if (sub.includes('address')) {return 'Checking saved Zepto addresses…'}
+    if (sub.includes('cart')) {return 'Updating your Zepto cart…'}
+    if (sub.includes('search')) {return 'Searching Zepto products…'}
+    if (sub.includes('order')) {return 'Checking your Zepto order…'}
   }
   return `Running ${toolName}…`
 }

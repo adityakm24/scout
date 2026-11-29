@@ -172,7 +172,7 @@ export function SettingsAppleShell({
   useEffect(() => {
     let unmounted = false
     void getUserProfile().then(res => {
-      if (unmounted || !res.signed_in || !res.name) return
+      if (unmounted || !res.signed_in || !res.name) {return}
       const saved = readJson<Partial<StoredUserProfile>>(USER_PROFILE_STORAGE_KEY)
       // If the user hasn't explicitly customized their local desktop profile away from default "Scout User"
       if (!saved || !saved.firstName || (saved.firstName === 'Scout' && saved.lastName === 'User')) {

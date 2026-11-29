@@ -13,7 +13,6 @@ import { isProviderSetupErrorMessage } from '@/lib/provider-setup-errors'
 import { cn } from '@/lib/utils'
 import { getGlobalModelOptions } from '@/scout'
 import { $desktopBoot, type DesktopBootState } from '@/store/boot'
-import { $localModelsEnabled } from '@/store/local-models-flag'
 import {
   $desktopOnboarding,
   clearPendingProviderOAuth,
@@ -35,7 +34,6 @@ import type { OAuthProvider } from '@/types/scout'
 import { DocsLink, FlowPanel, Status } from './flow'
 import {
   FireworksProviderRow,
-  LocalModelsProviderRow,
   OpenRouterProviderRow,
   ProviderRow,
   sortProviders

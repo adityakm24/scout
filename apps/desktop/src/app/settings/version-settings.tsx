@@ -68,7 +68,7 @@ export function VersionSettings() {
 
   const baseVersion = status?.version || desktopVersion?.appVersion || '1.0.0'
   const releaseDate = status?.release_date || 'Latest Release'
-  const gitCommit = status?.git_commit ? status.git_commit.slice(0, 8) : desktopVersion?.gitSha?.slice(0, 8) || null
+  const gitCommit = status?.git_commit ? status.git_commit.slice(0, 8) : desktopVersion?.commit?.slice(0, 8) || null
   const gitBranch = status?.git_branch || desktopVersion?.branch || 'main'
   const installMethod = updateCheck?.install_method || 'git'
 

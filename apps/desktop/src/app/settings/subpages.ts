@@ -17,7 +17,6 @@ import {
   Monitor,
   Network,
   Palette,
-  PawPrint,
   Settings2,
   ShieldLock,
   Terminal,

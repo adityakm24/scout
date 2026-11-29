@@ -641,7 +641,11 @@ describe('assistant-ui streaming renderer', () => {
     expect(body.scrollTop).toBe(height - body.clientHeight)
   })
 
-  it('does not collapse a live thinking preview when the turn settles', async () => {
+  it('shows thinking live, then folds it into a "Thought" disclosure when the turn settles', async () => {
+    // With the collapsed-by-default preference off, thinking streams as a live preview; like ChatGPT
+    // it folds away once the answer is done, and stays one click from reopening.
+    $reasoningCollapsedByDefault.set(false)
+
     const { container, settle } = renderSettlingReasoning()
     const toggle = within(container).getByRole('button', { name: /thinking/i })
 
@@ -655,9 +659,8 @@ describe('assistant-ui streaming renderer', () => {
         within(container)
           .getByRole('button', { name: /thought/i })
           .getAttribute('aria-expanded')
-      ).toBe('true')
+      ).toBe('false')
     })
-    expect(container.querySelector('[data-slot="aui_reasoning-text"]')).toBeTruthy()
   })
 
   it('leaves a settling turn collapsed when the collapsed-by-default preference is enabled', async () => {

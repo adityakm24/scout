@@ -285,6 +285,10 @@ def _hermetic_environment(tmp_path, monkeypatch):
     for name in _SCOUT_BEHAVIORAL_VARS:
         monkeypatch.delenv(name, raising=False)
 
+    # 2b. The product default terminal is the OpenShell sandbox; whether this machine has OpenShell
+    #     installed must not decide test outcomes. Tests of that backend set TERMINAL_ENV themselves.
+    monkeypatch.setenv("TERMINAL_ENV", "local")
+
 
     # 3. Isolate both inputs to profile/root resolution. SCOUT_HOME alone
     #    is insufficient: get_default_scout_root() resolves the native root

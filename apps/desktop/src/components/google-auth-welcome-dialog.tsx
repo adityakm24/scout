@@ -37,7 +37,7 @@ export function GoogleAuthWelcomeDialog() {
     let mounted = true
     void getUserProfile(profile)
       .then((status: UserProfileStatus) => {
-        if (!mounted) return
+        if (!mounted) {return}
         if (!status?.signed_in) {
           setOpen(true)
         }
@@ -46,7 +46,7 @@ export function GoogleAuthWelcomeDialog() {
         // If query fails, we don't block the user
       })
       .finally(() => {
-        if (mounted) setChecked(true)
+        if (mounted) {setChecked(true)}
       })
 
     return () => {
@@ -79,7 +79,7 @@ export function GoogleAuthWelcomeDialog() {
   }
 
   return (
-    <Dialog open={open} onOpenChange={isOpen => { if (!isOpen) handleDismiss() }}>
+    <Dialog onOpenChange={isOpen => { if (!isOpen) {handleDismiss()} }} open={open}>
       <DialogContent className="max-w-md p-6 sm:max-w-md">
         <div className="flex flex-col items-center text-center">
           <div className="mb-4 flex size-14 items-center justify-center rounded-2xl bg-primary/10 text-primary">

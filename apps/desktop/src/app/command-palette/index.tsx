@@ -35,7 +35,6 @@ import {
   Egg,
   GitBranch,
   type IconComponent,
-  Info,
   KeyRound,
   Layers3,
   MessageCircle,

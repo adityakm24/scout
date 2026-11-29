@@ -19,14 +19,13 @@ import {
   CHAT_EMPTY_AREA,
   COMPOSER_AREAS,
   host,
+  IS_PHONE,
   LocalizedTabTitle,
   PALETTE_AREA,
   SIDEBAR_PROFILE_GROUP_HEADER_AREA,
   translateNow
 } from '@scout/plugin-sdk'
 import type { ChatEmptyProps, PluginContext, ProfileGroupRoute } from '@scout/plugin-sdk'
-
-import { IS_PHONE } from '@/platform/phone'
 
 import { BOTS_AVAILABLE } from './availability'
 import { startFaceClock, stopFaceClock } from './avatar'

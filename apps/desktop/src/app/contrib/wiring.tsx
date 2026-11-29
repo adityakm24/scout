@@ -19,6 +19,7 @@ import { ConfirmHost } from '@/components/confirm-host'
 import { ExternalOpenFailedDialog } from '@/components/external-open-failed-dialog'
 import { FindBar } from '@/components/find-bar'
 import { GatewayConnectingOverlay } from '@/components/gateway-connecting-overlay'
+import { GoogleAuthWelcomeDialog } from '@/components/google-auth-welcome-dialog'
 import { NotificationStack } from '@/components/notifications'
 import { DesktopOnboardingOverlay } from '@/components/onboarding'
 import { OnboardingChatGate } from '@/components/onboarding-chat/gate'
@@ -138,7 +139,6 @@ import {
 import { TitlebarControls } from '../shell/titlebar-controls'
 import { WslgWindowControls } from '../shell/wslg-window-controls'
 import { UpdatesOverlay } from '../updates-overlay'
-import { GoogleAuthWelcomeDialog } from '@/components/google-auth-welcome-dialog'
 
 import { ContribWiringContext } from './context'
 import {

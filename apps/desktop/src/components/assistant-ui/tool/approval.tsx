@@ -39,6 +39,7 @@ import { $showToolActivity } from '@/store/tool-activity'
 import { setToolDisclosureOpen } from '@/store/tool-view'
 
 import { EmailDraftFields, parseEmailPreviewFromDescription } from '../external-action-tool'
+
 import { isApprovalActivity } from './approval-activity'
 import { toolEntryDisclosureId } from './fallback-model/targets'
 import { OrderApproval } from './order-approval'

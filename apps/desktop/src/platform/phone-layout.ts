@@ -1,13 +1,13 @@
-import { AGENT_PANEL_ID, closeAgentPanel } from '@/app/agent-panel/open'
-import { registry } from '@/contrib/registry'
+import { closeAgentPanel } from '@/app/agent-panel/open'
 import { allPaneIds, findGroupOfPane, group } from '@/components/pane-shell/tree/model'
 import {
-  activateTreePane,
   $layoutTree,
+  activateTreePane,
   dismissTreePane,
   persistTree,
   treePanesWithPrefix
 } from '@/components/pane-shell/tree/store'
+import { registry } from '@/contrib/registry'
 import { IS_PHONE } from '@/platform/phone'
 import { resetPhonePreviewShell } from '@/store/preview'
 
