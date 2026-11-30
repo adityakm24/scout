@@ -211,6 +211,12 @@ class MemoryStore:
         live lists keep the raw text so the user can see and remove poisoned entries
         (dropping them silently would hide the attack)."""
         _sanitize = self._sanitize_for_prompt
+        if self.memory_enabled:
+            try:  # one-time flat MEMORY.md -> index + topic notes, BEFORE the snapshot is frozen
+                from agent.memory_notes import ensure_index_layout
+                ensure_index_layout(self)
+            except Exception:
+                logger.warning("Memory index migration failed; MEMORY.md left as is", exc_info=True)
 
         for target in ("memory", "user"):
             path = self._path_for(target)
@@ -539,6 +545,24 @@ class MemoryStore:
                 replaced_fields["removed_entries"] = removed
             return working, f"Applied {len(operations)} operation(s).", replaced_fields
         return self._mutate(target, _apply, skip_drift=not commit)
+
+    def rewrite_entries(self, target: str, transform, message: str = "Entries rewritten.") -> Dict[str, Any]:
+        """Locked whole-store rewrite: ``transform(entries) -> new entries | error dict``. For callers
+        that own the result wholesale — ``forget`` (may empty the store deliberately) and the
+        ponder INDEX rebuild (which enforces its own cap first). Over-limit results are refused."""
+        def _apply(entries, limit):
+            new = transform(list(entries))
+            if isinstance(new, dict):
+                return new
+            new = list(dict.fromkeys(e.strip() for e in new if e and e.strip()))
+            if len(ENTRY_DELIMITER.join(new)) > limit:
+                return _error(f"Rewrite would exceed the {limit:,}-char limit; nothing changed.")
+            for entry in new:
+                if entry not in entries and (scan_error := _scan_memory_content(entry)):
+                    return _error(scan_error)
+            removed = [e for e in entries if e not in new]
+            return new, message, {"removed_entries": removed} if removed else {}
+        return self._mutate(target, _apply)
 
     def format_for_system_prompt(self, target: str) -> Optional[str]:
         """Frozen load-time snapshot (NOT live state — mid-session writes don't touch

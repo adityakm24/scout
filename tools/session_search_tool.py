@@ -47,7 +47,7 @@ _EXCLUDE_SESSION_IDS_CAP = 20
 _RELATIVE_BOUND_RE = re.compile(r"^(\d+)\s*(h|d|w)$", re.IGNORECASE)
 _RELATIVE_UNIT_SECONDS = {"h": 3600, "d": 86400, "w": 604800}
 # Raw FTS rows are only a plan input; the response hydrates its own window/bookends.
-_DISCOVER_SEARCH_FIELDS = ("id", "session_id", "role", "snippet", "source", "model", "session_started")
+_DISCOVER_SEARCH_FIELDS = ("id", "session_id", "role", "snippet", "timestamp", "source", "model", "session_started")
 # Compaction handoff summaries (agent/context_compressor.py); excluded from bookends.
 _COMPACTION_PREFIXES = ("[CONTEXT COMPACTION", "[CONTEXT SUMMARY]:")
 # /new, /reset, idle/daily expiry and CLI /new ("new_session") end the predecessor WITHOUT
@@ -376,6 +376,8 @@ def _discover(db, query: str, role_filter: Optional[List[str]], limit: int, sort
     # can't starve the user's own sessions out of the top `limit`; stable sort keeps BM25
     # order within each class.
     raw_results = sorted(raw_results, key=lambda r: (r.get("source") or "") in _DEMOTED_SESSION_SOURCES)
+    if sort is None:  # relevance mode: BM25 rank x recency decay x canonical-chat boost
+        raw_results = _rerank_relevance(db, raw_results)
     # See #19434.
     if not raw_results and not title_result:
         return _discover_payload(db, query, detail, [], message=(
@@ -429,6 +431,18 @@ def _discover(db, query: str, role_filter: Optional[List[str]], limit: int, sort
         "as markdown, in backticks, on its own line, or next to the "
         "title/id/date. To read more around a compact result, scroll: "
         "session_search(session_id=..., around_message_id=match_message_id)."))
+
+
+def _rerank_relevance(db, rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    from tools.session_search_ranking import rerank
+    canonical_title = getattr(db, "CANONICAL_BOT_CHAT_TITLE", "Bot Chat")
+    titles: Dict[str, bool] = {}
+
+    def _is_canonical(sid: str) -> bool:
+        if sid not in titles:
+            titles[sid] = (_get_session_meta(db, sid).get("title") or "") == canonical_title
+        return titles[sid]
+    return rerank(rows, is_canonical=_is_canonical, demoted_sources=_DEMOTED_SESSION_SOURCES)
 
 
 def _resolve_profile_db(profile: str):

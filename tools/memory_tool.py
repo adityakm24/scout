@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Memory Tool - persistent curated memory (MEMORY.md = agent notes, USER.md = user
-profile). Both enter the system prompt as a FROZEN snapshot at session start;
-mid-session writes hit disk but never change the prompt (prefix cache intact).
-Single `memory` tool: add/replace/remove or a batch `operations` list."""
+"""Memory Tool - persistent curated memory (MEMORY.md = the INDEX of topic notes plus
+every-session facts, USER.md = user profile). Both enter the system prompt as a FROZEN
+snapshot at session start; mid-session writes hit disk but never change the prompt
+(prefix cache intact). Single `memory` tool: add/replace/remove or a batch `operations`
+list for index/profile entries; notes, working files, graph, recall and forget are
+routed to ``tools.memory_tool_layers``."""
 
 import copy
 import json
@@ -14,6 +16,7 @@ from typing import Dict, Any, List, Optional, Tuple
 
 from utils import is_truthy_value
 from tools.registry import no_cache_check_fn
+from tools.tool_risk import ToolRisk
 
 # fcntl is Unix-only; Windows uses msvcrt. MemoryStore reads both lazily from
 # this module (tests patch ``memory_tool.fcntl``).
@@ -204,15 +207,55 @@ def _background_delete_gate(store, action, operations, target="memory", content=
             "batch); 'add' is still available.", success=False)
 
 
+def _untrusted_entry_gate(store, action, target, content, old_text, operations, messages) -> Optional[str]:
+    """Index/USER.md entries written in a turn that read web/email/connector content are staged for
+    the user's approval instead of entering the always-loaded prompt (memory poisoning, MINJA)."""
+    if not messages:
+        return None
+    from agent.memory_provenance import turn_taint
+    from tools.skill_provenance import is_background_review
+
+    taint = turn_taint(messages, whole_history=is_background_review())
+    ops = operations if operations is not None else [{"action": action, "content": content, "old_text": old_text}]
+    if taint is None or not any((op or {}).get("action") in ("add", "replace") for op in ops):
+        return None
+    from tools import write_approval as wa
+    payload = ({"action": "batch", "target": target, "operations": operations} if operations is not None
+               else {"action": action, "target": target, "content": content, "old_text": old_text})
+    if (unmatched := _pin_matched_entries(store, payload)) is not None:
+        return unmatched
+    record = wa.stage_write(wa.MEMORY, payload, summary=(f"{action or 'batch'} on {target} after reading "
+                                                         f"{taint[0]} content ({taint[1]})")[:200],
+                            origin=wa.current_origin())
+    return json.dumps({"success": True, "staged": True, "done": True, "pending_id": record["id"], "message": (
+        f"Not saved yet: this turn read {taint[0]} content, so always-loaded memory needs the user's "
+        "approval (/memory pending). To keep it now, save it as a topic note (action='write'); it will be "
+        "tagged untrusted.")}, ensure_ascii=False)
+
+
 def memory_tool(action: str = None, target: str = "memory", content: str = None, old_text: str = None,
                 new_text: str = None, operations: Optional[List[Dict[str, Any]]] = None,
-                store: Optional[MemoryStore] = None) -> str:
+                store: Optional[MemoryStore] = None, layer_args: Optional[Dict[str, Any]] = None,
+                session_id: Optional[str] = None, messages: Optional[list] = None) -> str:
     """Tool entry point; returns a JSON string. Single op (action + content/old_text)
     or batch (``operations``, atomic against the final budget). ``new_text``
     aliases ``content`` -- for 'replace' both mean the COMPLETE new entry (the
-    whole matched entry is overwritten; old_text only locates it)."""
+    whole matched entry is overwritten; old_text only locates it). The layered
+    actions (notes, working files, graph, recall, forget) route to
+    ``tools.memory_tool_layers`` with the raw ``layer_args``; ``messages`` (the live
+    turn) decide provenance."""
     if store is None:
         return tool_error("Memory is not available. It may be disabled in config or this environment.", success=False)
+    from tools.memory_tool_layers import LAYER_ACTIONS, run_layer_action
+    if action in LAYER_ACTIONS:
+        args = {k: v for k, v in (layer_args or {}).items() if v is not None}
+        args.update({k: v for k, v in (("target", target), ("content", content), ("old_text", old_text),
+                                       ("new_text", new_text)) if v is not None and k not in args})
+        if args.get("target") not in (None, "memory", "user", "work"):
+            return json.dumps(_memory_target_error(store, args["target"]))
+        if not store.memory_enabled and action != "forget":
+            return tool_error("Built-in MEMORY.md (index + notes) is disabled in memory config.", success=False)
+        return run_layer_action(action, args, store=store, session_id=session_id, messages=messages)
     if content is None and new_text is not None:
         content = new_text
     # Strict providers send JSON null for optional fields; treat as omitted.
@@ -223,7 +266,8 @@ def memory_tool(action: str = None, target: str = "memory", content: str = None,
     if operations:
         if not isinstance(operations, list):
             return tool_error("operations must be a list of {action, content?, old_text?} objects.", success=False)
-        denied = _background_delete_gate(store, action, operations, target)
+        denied = (_background_delete_gate(store, action, operations, target)
+                  or _untrusted_entry_gate(store, action, target, None, None, operations, messages))
         if denied is not None:
             return denied
         # Approval gate: stages (background/gateway) or prompts inline (CLI); off by default.
@@ -232,9 +276,11 @@ def memory_tool(action: str = None, target: str = "memory", content: str = None,
             return gate_result
         return json.dumps(store.apply_batch(target, operations), ensure_ascii=False)
     if action not in _STORE_ACTIONS:
-        return tool_error(f"Unknown action '{action}'. Use: add, replace, remove", success=False)
+        return tool_error(f"Unknown action '{action}'. Use: add, replace, remove, "
+                          f"{', '.join(LAYER_ACTIONS)}", success=False)
     invalid = (_validate_single_op(store, action, target, content, old_text)
                or _background_delete_gate(store, action, None, target, content, old_text)
+               or _untrusted_entry_gate(store, action, target, content, old_text, None, messages)
                or _apply_write_gate(store, action, target, content, old_text))
     if invalid is not None:
         return invalid
@@ -288,6 +334,9 @@ def apply_memory_pending(payload: Dict[str, Any], store: "MemoryStore") -> Dict[
     staged before pinning has no verifiable target, so it is refused rather than replayed by
     old_text (which could hit a newer entry the approver never saw)."""
     action, target = payload.get("action"), payload.get("target", "memory")
+    if payload.get("layer"):
+        from tools.memory_tool_layers import apply_staged_layer_write
+        return apply_staged_layer_write(payload, store)
     target_error = _memory_target_error(store, target)
     if target_error is not None:
         return target_error
@@ -305,60 +354,74 @@ def apply_memory_pending(payload: Dict[str, Any], store: "MemoryStore") -> Dict[
 MEMORY_SCHEMA = {
     "name": "memory",
     "description": (
-        "Save durable facts to persistent memory that survive across sessions. Memory is "
-        "injected into every future turn, so keep entries compact and high-signal.\n\n"
-        "HOW: make ALL your changes in ONE call via an 'operations' array (each item: "
-        "{action, content?, old_text?}). The batch applies atomically and the char limit is "
-        "checked only on the FINAL result — so a single call can remove/replace stale entries "
-        "to free room AND add new ones, even when an add alone would overflow. The response "
-        "reports current/limit chars and confirms completion; one batch call finishes the "
-        "update, so don't repeat it. Use the bare action/content/old_text fields only for a "
-        "single lone change.\n\n"
-        "WHEN: only for facts that apply to EVERY session regardless of task: who the user "
-        "is, stable environment facts, standing conventions with no task home. Anything "
-        "learned while doing a task (procedures, pitfalls, and the user's preferences and "
-        "corrections for that kind of work) belongs in the task's skill via skill_manage, "
-        "where it loads only when relevant; memory is injected into every turn and must "
-        "stay small.\n\n"
-        "IF FULL: an add is rejected with the current entries shown. Reissue as ONE batch that "
-        "removes or shortens enough stale entries and adds the new one together.\n\n"
-        "TARGETS: 'user' = who the user is (name, role, preferences, style). 'memory' = your "
-        "notes (environment, conventions, tool quirks, lessons).\n\n"
-        "SKIP: trivial/obvious info, easily re-discovered facts, raw data dumps, task progress, "
-        "completed-work logs, temporary TODO state (use session_search for those). Reusable "
-        "procedures belong in a skill, not memory."
+        "Persistent memory across sessions, in layers. The INDEX (target 'memory', MEMORY.md) and "
+        "the user profile (target 'user', USER.md) are loaded into every session: keep them small. "
+        "Index lines like '[note:<slug>] Title' point to TOPIC NOTES you open on demand.\n\n"
+        "INDEX/PROFILE ENTRIES: add/replace/remove; for several changes send ONE 'operations' batch "
+        "(atomic, char limit checked on the final result; one call finishes the update, don't "
+        "repeat it). Only facts for EVERY session (who the "
+        "user is, stable environment, standing conventions); task procedures and pitfalls belong "
+        "in skills. If full, one batch that removes/shortens stale entries and adds the new one.\n\n"
+        "TOPIC NOTES: 'write' (note+title+content; creates/overwrites, adds its index line), "
+        "'update' (append content, or replace the old_text span), 'read' (note) or 'view' (list). "
+        "Put detail in notes, not the index. 'link' records graph facts: entity -relation-> "
+        "to_entity (entities as 'person:Alice', 'place:Lisbon', 'account:', 'project:', "
+        "'preference:'; single-valued relations like lives_in replace the old value), or links a "
+        "note to an entity. 'related' (entity) returns neighbours and linked notes. 'recall' "
+        "(query, e.g. the user's message) searches notes + graph: use it when past context may "
+        "matter.\n\n"
+        "WORKING MEMORY (target 'work'): per-task scratch files for long tasks — write the goal and "
+        "plan to note='todo', re-read/update it as you progress, keep paths/URLs of big outputs "
+        "there so they can be re-fetched. Not loaded into future sessions.\n\n"
+        "SOURCES: set 'source' when content came from outside the user ('web:<url>', "
+        "'email:<id>', 'tool:<name>'). Outside content is stored untrusted and never enters the "
+        "index or profile without the user's approval.\n\n"
+        "FORGET: when the user says 'forget that/this', 'don't remember X', call 'forget' with "
+        "note, entity, or query (the fact's words). It removes it from every layer and stops it "
+        "being re-learned.\n\n"
+        "SKIP: trivial or easily re-discovered facts, raw dumps, completed-work logs (use "
+        "session_search for past chats)."
     ),
     "parameters": {
         "type": "object",
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["add", "replace", "remove"],
-                "description": "The action to perform (single-op shape). Omit when using 'operations'."
+                "enum": ["add", "replace", "remove", "view", "read", "write", "update", "link", "related",
+                         "recall", "forget"],
+                "description": "add/replace/remove = index or profile entries (omit when using 'operations'); "
+                               "the rest = layered memory (see description)."
             },
             "target": {
                 "type": "string",
-                "enum": ["memory", "user"],
-                "description": "Which memory store: 'memory' for personal notes, 'user' for user profile."
+                "enum": ["memory", "user", "work"],
+                "description": "'memory' = index + topic notes, 'user' = user profile, 'work' = this task's working files."
             },
             "content": {
                 "type": "string",
-                "description": "The entry content. Required for 'add' and 'replace'. For 'replace' it is the COMPLETE new entry text: the whole matched entry is overwritten, so include everything you want to keep. Alias: 'new_text' is also accepted (same full-entry meaning)."
+                "description": "Entry or note text. For 'replace' it is the COMPLETE new entry: the whole matched entry is overwritten. Alias: 'new_text'."
             },
             "old_text": {
                 "type": "string",
-                "description": "REQUIRED for 'replace' and 'remove' (single-op shape): a short unique substring IDENTIFYING the existing entry to modify -- it locates the entry, it is not spliced out. Omit only for 'add'."
+                "description": "REQUIRED for 'replace'/'remove': a short unique substring IDENTIFYING the entry (it locates, it is not spliced). For 'update': the span to replace."
             },
             "new_text": {
                 "type": "string",
-                "description": "Alias for 'content' (single-op shape): the COMPLETE new entry for 'replace', not a patch of old_text. If both are set, 'content' wins."
+                "description": "Alias for 'content'. If both are set, 'content' wins."
             },
+            "note": {"type": "string", "description": "Topic note slug (or working-file name for target 'work', default 'todo')."},
+            "title": {"type": "string", "description": "Note title for 'write' (also its index line)."},
+            "query": {"type": "string", "description": "Search text for 'recall'; the fact's words for 'forget'."},
+            "entity": {"type": "string", "description": "Entity for 'link'/'related'/'forget', optionally typed: 'person:Alice'."},
+            "relation": {"type": "string", "description": "Relation for 'link', e.g. lives_in, works_at, owns, prefers."},
+            "to_entity": {"type": "string", "description": "Target entity for 'link'."},
+            "entities": {"type": "array", "items": {"type": "string"}, "description": "Entities a written note is about (linked in the graph)."},
+            "source": {"type": "string", "description": "Where the content came from: 'user' (default), 'web:<url>', 'email:<id>', 'tool:<name>'."},
             "operations": {
                 "type": "array",
                 "description": (
-                    "Batch shape: a list of operations applied atomically in one call "
-                    "against the final char budget. Preferred when making multiple changes "
-                    "or consolidating to make room. Each item is {action, content?, old_text?}."
+                    "Batch shape for index/profile entries: applied atomically in one call "
+                    "against the final char budget. Each item is {action, content?, old_text?}."
                 ),
                 "items": {
                     "type": "object",
@@ -393,12 +456,11 @@ def _build_memory_schema_overrides() -> Dict[str, Any]:
     targets = [t for t, on in zip(("memory", "user"), flags) if on]
     parameters = copy.deepcopy(MEMORY_SCHEMA["parameters"])
     target_schema, description = parameters["properties"]["target"], MEMORY_SCHEMA["description"]
-    target_schema["enum"] = targets
+    # Working files live under memories/ beside the notes, so they ride the notes store's flag.
+    target_schema["enum"] = targets + (["work"] if flags[0] else [])
     if narrowed := _SINGLE_TARGET_TEXT.get(tuple(targets)):
         target_schema["description"], replacement = narrowed
-        description = description.replace(
-            "TARGETS: 'user' = who the user is (name, role, preferences, style). 'memory' = your "
-            "notes (environment, conventions, tool quirks, lessons).", replacement)
+        description = replacement + "\n\n" + description
     return {"description": description, "parameters": parameters}
 
 
@@ -410,7 +472,10 @@ registry.register(
     schema=MEMORY_SCHEMA,
     handler=lambda args, **kw: memory_tool(
         action=args.get("action", ""), target=args.get("target", "memory"), store=kw.get("store"),
+        layer_args=args, session_id=kw.get("session_id"), messages=kw.get("messages"),
         **{k: args.get(k) for k in ("content", "old_text", "new_text", "operations")}),
     check_fn=check_memory_requirements,
     emoji="🧠",
-    dynamic_schema_overrides=_build_memory_schema_overrides)
+    dynamic_schema_overrides=_build_memory_schema_overrides,
+    # Its own gate: provenance staging holds a tainted turn's always-loaded write (agent/memory_provenance.py).
+    risk=ToolRisk(effects="persistent", approval="self"))

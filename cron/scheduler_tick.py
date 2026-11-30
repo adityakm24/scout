@@ -58,6 +58,13 @@ def _tick_admitted(
             _sched._maybe_run_worktree_maintenance()
         except Exception as _wt_exc:
             _sched.logger.debug("Worktree maintenance dispatch failed: %s", _wt_exc)
+        # Idle memory consolidation for THIS tick's profile (bound by _profile_cron_scope);
+        # gate-checked and rate-limited inside, the pass runs on its own thread.
+        try:
+            from agent.ponder_schedule import maybe_start_ponder
+            maybe_start_ponder()
+        except Exception as _ponder_exc:
+            _sched.logger.debug("Memory ponder dispatch failed: %s", _ponder_exc)
 
         due_jobs = _sched.get_due_jobs()
         _sched._sweep_stale_inflight_for_tick(due_jobs)

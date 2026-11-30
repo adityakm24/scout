@@ -80,7 +80,8 @@ class TestBuiltinMemoryToolAvailability:
             scout_home, memory_enabled=True, user_profile_enabled=False
         )
         definition = _memory_tool_definition()
-        assert definition["parameters"]["properties"]["target"]["enum"] == ["memory"]
+        # Stores advertised = the enabled ones; working files ride the notes store.
+        assert [t for t in definition["parameters"]["properties"]["target"]["enum"] if t != "work"] == ["memory"]
 
     def test_tool_present_by_default(self, scout_home):
         """No config file at all must not strip a working tool."""

@@ -144,7 +144,8 @@ def _memory(agent, args: dict, ctx: InlineToolContext) -> Any:
             ("action", "action"), ("target", "target", "memory"), ("content", "content"),
             ("old_text", "old_text"), ("new_text", "new_text"), ("operations", "operations"),
         ),
-        store=agent._memory_store,
+        store=agent._memory_store, layer_args=args, session_id=getattr(agent, "session_id", None),
+        messages=ctx.messages,
     )
     # Mirror built-in memory writes to external providers; gating lives in
     # MemoryManager.notify_memory_tool_write.
@@ -293,6 +294,11 @@ INLINE_TOOL_EXECUTORS: Dict[str, InlineToolExecutor] = {
         "tools.bot_mode_dm", "message_agent_tool", ("target", "target", ""), ("message", "message", ""),
         task_id=lambda agent, ctx: ctx.effective_task_id, agent=lambda agent, ctx: agent,
     ),
+    # Group member sessions only: post into this bot's own Bot Chat with the user.
+    "send_to_user_dm": _tool(
+        "tools.bot_mode_dm", "send_to_user_dm_tool", ("message", "message", ""),
+        task_id=lambda agent, ctx: ctx.effective_task_id, agent=lambda agent, ctx: agent,
+    ),
     "session_search": _session_search,
     "memory": _memory,
     "clarify": _tool(
@@ -334,8 +340,8 @@ INLINE_TOOL_EXECUTORS: Dict[str, InlineToolExecutor] = {
 }
 
 # ``invoke_tool`` (concurrent path) consults the memory manager right after these three
-# names and before the remaining inline tools; ``message_agent`` falls through to the
-# registry there (Bot Mode DM is only injected into the sequential path's schema).
+# names and before the remaining inline tools; the Bot Mode tools fall through to the
+# registry there (they are only injected into the sequential path's schema).
 INVOKE_TOOL_PRE_MEMORY_MANAGER_NAMES = frozenset({"todo_list", "session_search", "memory"})
 
 
@@ -343,13 +349,13 @@ def resolve_invoke_tool_executor(agent, function_name: str) -> Optional[InlineTo
     """Inline executor for ``invoke_tool`` (concurrent path), or None for registry dispatch.
 
     Precedence: todo_list/session_search/memory, then memory-manager tools, then the
-    remaining inline tools (``message_agent`` excluded).
+    remaining inline tools (the Bot Mode tools excluded).
     """
     if function_name in INVOKE_TOOL_PRE_MEMORY_MANAGER_NAMES:
         return INLINE_TOOL_EXECUTORS[function_name]
     memory_manager = agent._memory_manager
     if memory_manager and memory_manager.has_tool(function_name):
         return lambda agent, args, ctx: agent._memory_manager.handle_tool_call(function_name, args)
-    if function_name == "message_agent":
+    if function_name in ("message_agent", "send_to_user_dm"):
         return None
     return INLINE_TOOL_EXECUTORS.get(function_name)
