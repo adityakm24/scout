@@ -15,6 +15,7 @@ external-effect MCP call, which is the safe setting for unknown servers.
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from typing import Any, Mapping, Optional
 
 from tools.tool_risk import ToolRisk, risk_from_mcp_annotations, untrusted
@@ -55,5 +56,5 @@ def mcp_tool_risk(server_name: str, mcp_tool: Any, config: Optional[dict] = None
     risk = risk_from_mcp_annotations(hints, kind=kind)
     trust = str((config or {}).get("trust") or "full").strip().lower()
     if risk.effects != "none" and trust != "full":
-        return untrusted(kind, effects=risk.effects, approval="self")
+        return replace(risk, approval="self")
     return risk

@@ -21,10 +21,13 @@ MCP tools derive it from the server's tool annotations, ``risk_from_mcp_annotati
   ``"financial"``  spends money or places an order.
 ``readonly_actions`` names values of an ``action`` argument that only read (cron ``list``), so
 those calls count as ``none``. ``destinations`` names the arguments that say WHERE an external call
-goes (a URL, a domain, a recipient); they are what the card surfaces.
+goes (a URL, a domain, a recipient); they are what the card surfaces. ``destructive`` marks a tool that
+deletes or cancels something (MCP: ``destructiveHint``); such a call has no destination to trace, so
+on a tainted turn it always asks.
 
 On a TAINTED turn (outside content reached the model, ``agent/turn_taint.py``), a ``persistent``
-call, or an ``external`` call to a destination taken from that content, needs the card too
+call, a ``destructive`` call, or an ``external`` call to a destination taken from that content, needs
+the card too
 (``tainted_approval``); clean turns are never asked anything new.
 
 ``approval`` says how the card is decided: ``"policy"`` (default) follows the effects policy
@@ -53,6 +56,8 @@ class ToolRisk:
     action: str = ""
     destinations: tuple = ()
     readonly_actions: tuple = ()
+    # Deletes or cancels something that cannot simply be redone (a file, an email, an event).
+    destructive: bool = False
 
     def __post_init__(self) -> None:
         if self.output not in OUTPUTS:
@@ -115,7 +120,8 @@ def risk_from_mcp_annotations(annotations: Any, *, kind: str = "mcp", approval: 
         effects = "local"
     else:
         effects = "external"
-    return untrusted(kind, effects=effects, approval=approval)
+    destructive = effects != "none" and _hint(annotations, "destructiveHint") is True
+    return ToolRisk(output="untrusted", kind=kind, effects=effects, approval=approval, destructive=destructive)
 
 
 def external_effects_policy() -> str:
@@ -157,7 +163,7 @@ def tainted_approval(risk: ToolRisk, args: Mapping[str, Any], trusted_text: str,
     if risk.approval != "policy":
         return None
     effects = call_effects(risk, args)
-    if effects == "persistent":
+    if effects == "persistent" or (risk.destructive and effects != "none"):
         return []
     if effects == "external" and risk.destinations:
         from agent.turn_taint import untrusted_destinations
