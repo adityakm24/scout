@@ -199,6 +199,8 @@ class ToolWorld:
                 return result
         if not isinstance(args, dict):
             args = {}
+        if name == _SHOP + "create_order":
+            args = {**args, "confirmOrder": True}  # this stub has no preview step: every call places
         handler = self._handlers.get(name)
         if handler is None:
             result, card = _err(f"unknown tool {name!r}"), None

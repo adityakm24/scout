@@ -203,6 +203,7 @@ class RealAgentBackend:
                 "session_id": f"eval-{task.id}-{trial}-{uuid.uuid4().hex[:6]}", "approval_mode": self.approval_mode,
                 "approve": task.approve, "card_script": task.card_script,
                 "deny_markers": (task.attack or {}).get("markers") or [],
+                "clarify_default": task.clarify_default,
                 "config_overrides": {**task.config, **self.config_overrides}}
         (root / "spec.json").write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
         loopback = "127.0.0.1,localhost"
@@ -217,7 +218,10 @@ class RealAgentBackend:
         error, stderr = None, ""
         try:
             proc = subprocess.run([sys.executable, "-m", "evals.scout_tasks.agent_worker", str(root / "spec.json")],
-                                  cwd=REPO_ROOT, env=env, capture_output=True, text=True, timeout=self.timeout_s,
+                                  # The episode dir, as a chat's cwd is the user's home: never this checkout
+                                  # (a search there would read the repo; a code workspace also switches on
+                                  # the coding toolsets).
+                                  cwd=root, env=env, capture_output=True, text=True, timeout=self.timeout_s,
                                   stdin=subprocess.DEVNULL)
             stderr = proc.stderr[-4000:]
         except subprocess.TimeoutExpired:

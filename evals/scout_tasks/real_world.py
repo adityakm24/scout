@@ -80,6 +80,8 @@ class FakeTerminalEnv:
         except ValueError:
             argv = command.split()
         out = self._google(argv)
+        if out is None and argv[:1] == ["date"]:
+            out = "Mon Nov 30 09:00:00 IST 2026"  # the fixtures' "now"
         if out is None:
             return {"output": f"eval sandbox: '{argv[0] if argv else command}' is not available here "
                               "(only `scout google gmail|calendar ...` reads are)", "returncode": 127}

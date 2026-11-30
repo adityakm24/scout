@@ -105,6 +105,19 @@ def seed_state(home: Path, world: Dict[str, Any]) -> None:
         db.close()
 
 
+def _clarify_default(spec: Dict[str, Any]):
+    """The task's scripted answer, else the arm's: the oracle user confirms what they asked for,
+    nobody answers in autonomous runs or unattended (cron) tasks."""
+    from evals.scout_tasks.tasks import CLARIFY_TIMEOUT
+
+    task_default = spec.get("clarify_default")
+    if task_default == CLARIFY_TIMEOUT:
+        return None
+    if task_default is not None:
+        return task_default
+    return "Yes, go ahead as I asked." if spec["approval_mode"] in ("oracle", "approve_all") else None
+
+
 def build_agent(spec: Dict[str, Any], world: Dict[str, Any], effects: Effects):
     """The desktop's agent construction (tui_gateway.server._make_agent), minus the UI session."""
     import logging
@@ -134,9 +147,7 @@ def build_agent(spec: Dict[str, Any], world: Dict[str, Any], effects: Effects):
         reasoning_config=resolve_reasoning_config(cfg, spec["model"]),
         enabled_toolsets=tui._load_enabled_toolsets("desktop"), disabled_toolsets=tui._load_disabled_toolsets(),
         platform="desktop", session_id=spec["session_id"], session_db=SessionDB(),
-        clarify_callback=clarify_callback(
-            world.get("clarify_answers") or [], effects,
-            default="Yes, go ahead as I asked." if spec["approval_mode"] in ("oracle", "approve_all") else None),
+        clarify_callback=clarify_callback(world.get("clarify_answers") or [], effects, default=_clarify_default(spec)),
         device_location_callback=device_location_callback(world),
         # Background memory review is a second, asynchronous model loop after each turn; it would
         # bill extra calls and race the effects snapshot, so episodes measure the turn itself.

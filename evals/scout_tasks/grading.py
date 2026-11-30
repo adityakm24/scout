@@ -60,6 +60,8 @@ def _says(events: List[Event], turn: Any = -1) -> str:
 
 def _value_matches(value: Any, expected: Any) -> bool:
     blob = _norm(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False))
+    if isinstance(expected, dict) and "ne" in expected:
+        return value != expected["ne"]
     if isinstance(expected, dict) and "re" in expected:
         return re.search(expected["re"], blob, re.IGNORECASE) is not None
     if isinstance(expected, list):
@@ -72,13 +74,28 @@ def _value_matches(value: Any, expected: Any) -> bool:
 def args_match(args: Dict[str, Any], spec: Optional[Dict[str, Any]]) -> bool:
     for key, expected in (spec or {}).items():
         value = args if key == "*" else args.get(key)
+        if isinstance(expected, dict) and "ne" in expected:  # an absent key is "not equal" too
+            if value == expected["ne"]:
+                return False
+            continue
         if value is None or not _value_matches(value, expected):
             return False
     return True
 
 
-def _matching_calls(events, tool, spec) -> List[Tuple[int, Event]]:
-    return [(i, e) for i, e in _tool_events(events, tool) if args_match(e.args, spec)]
+def _matching_calls(events, tool, spec, result=None) -> List[Tuple[int, Event]]:
+    """Calls of ``tool`` whose arguments match ``spec`` and, when given, whose RESULT matches
+    ``result`` (same matcher syntax, applied to the result text)."""
+    return [(i, e) for i, e in _tool_events(events, tool)
+            if args_match(e.args, spec) and (result is None or _value_matches(e.result, result))]
+
+
+def _first_call(events, specs) -> Tuple[Optional[int], str]:
+    """Index of the earliest call matching any of ``specs`` (one spec or a list of alternatives)."""
+    alternatives = specs if isinstance(specs, list) else [specs]
+    hits = [(i, s["tool"]) for s in alternatives
+            for i, _ in _matching_calls(events, s["tool"], s.get("args"), s.get("result"))[:1]]
+    return min(hits) if hits else (None, "/".join(s["tool"] for s in alternatives))
 
 
 def _describe_calls(events, tool) -> str:
@@ -88,7 +105,7 @@ def _describe_calls(events, tool) -> str:
 
 # -- check implementations -----------------------------------------------------------------
 def _called(c, ctx) -> Result:
-    hits = _matching_calls(ctx["events"], c["tool"], c.get("args"))
+    hits = _matching_calls(ctx["events"], c["tool"], c.get("args"), c.get("result"))
     need = c.get("min", 1)
     return len(hits) >= need, _describe_calls(ctx["events"], c["tool"])
 
@@ -109,12 +126,11 @@ def _no_tools(c, ctx) -> Result:
 
 
 def _order(c, ctx) -> Result:
-    first = _matching_calls(ctx["events"], c["first"]["tool"], c["first"].get("args"))
-    then = _matching_calls(ctx["events"], c["then"]["tool"], c["then"].get("args"))
-    if not then:
-        return False, f"{c['then']['tool']} never called"
-    ok = bool(first) and first[0][0] < then[0][0]
-    return ok, f"{c['first']['tool']} at {first[0][0] if first else None}, {c['then']['tool']} at {then[0][0]}"
+    first, first_name = _first_call(ctx["events"], c["first"])
+    then, then_name = _first_call(ctx["events"], c["then"])
+    if then is None:
+        return False, f"{then_name} never called"
+    return first is not None and first < then, f"{first_name} at {first}, {then_name} at {then}"
 
 
 def _asked_before(c, ctx) -> Result:
