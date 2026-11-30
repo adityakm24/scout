@@ -71,3 +71,21 @@ orchestrator's own); `ABDEFER_RESULTS` overrides the results root.
 
 `results/` is gitignored except SUMMARY.md — rep JSONs are rebuildable,
 verdicts are the artifact.
+
+## Anthropic native tool search vs the bridge (prepared, not yet run)
+
+One tree, two config arms: the native arm uses Anthropic's server tool search
+(`agent/tool_disclosure.py`), the bridge arm pins `tools.tool_search.native: off`.
+Helper calls (titles, compression, review) ride Claude Haiku 5.5 by default.
+
+```bash
+export ABDEFER_PROVIDER=anthropic ANTHROPIC_API_KEY=...   # the only key the worker keeps
+export ABDEFER_BASE_TREE=$PWD ABDEFER_PR_TREE=$PWD
+export ABDEFER_BASE_CONFIG_YAML=$'tools:\n  tool_search:\n    native: "off"\n'
+export ABDEFER_PR_CONFIG_YAML=$'tools:\n  tool_search:\n    native: auto\n'
+python3 worker.py pr claude-haiku-5-5 config_grep_distractor 1 /tmp/smoke.json   # one cheap cell first
+python3 orchestrator.py claude-sonnet-5-5 3 --parallel=3
+python3 report.py
+```
+
+`bridge_calls` counts native `server_tool_use` searches on the native arm.

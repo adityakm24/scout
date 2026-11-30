@@ -2,7 +2,9 @@
 """Run ONE (arm, model, task, rep) cell of the PR #97979 A/B in an isolated process.
 
 Usage: worker.py <arm:base|pr> <model_slug> <task_id> <rep> <out_json>
-Env: OPENROUTER_API_KEY must be set. Exit 3 = infra/config error (do not score).
+Env: the route's key (OPENROUTER_API_KEY, or ANTHROPIC_API_KEY with ABDEFER_PROVIDER=anthropic)
+must be set. ABDEFER_<ARM>_CONFIG_YAML is appended to the cell's config.yaml (e.g. the native vs
+bridge arms of one tree: ``tools: {tool_search: {native: "off"}}``). Exit 3 = infra/config error.
 """
 import json
 import os
@@ -23,13 +25,18 @@ if not TREE or not os.path.isdir(TREE):
     sys.exit(3)
 HARNESS = os.path.dirname(os.path.abspath(__file__))
 
-if not os.environ.get("OPENROUTER_API_KEY"):
-    print("ABORT: OPENROUTER_API_KEY missing", file=sys.stderr)
+PROVIDER = os.environ.get("ABDEFER_PROVIDER", "openrouter")
+KEY_VAR, BASE_URL = {
+    "openrouter": ("OPENROUTER_API_KEY", "https://openrouter.ai/api/v1"),
+    "anthropic": ("ANTHROPIC_API_KEY", "https://api.anthropic.com"),
+}[PROVIDER]
+if not os.environ.get(KEY_VAR):
+    print(f"ABORT: {KEY_VAR} missing", file=sys.stderr)
     sys.exit(3)
 
 # --- hermetic env BEFORE any scout import -------------------------------
 for var in list(os.environ):
-    if var.endswith(("_API_KEY", "_TOKEN")) and var != "OPENROUTER_API_KEY":
+    if var.endswith(("_API_KEY", "_TOKEN")) and var != KEY_VAR:
         os.environ.pop(var, None)
 os.environ.pop("FAL_KEY", None)
 os.environ.pop("SCOUT_PROFILE", None)
@@ -40,7 +47,8 @@ workspace = os.path.join(tmp_root, "ws")
 os.makedirs(scout_home)
 os.makedirs(workspace)
 with open(os.path.join(scout_home, "config.yaml"), "w", encoding="utf-8") as f:
-    f.write("model:\n  provider: openrouter\n  model: %s\n" % MODEL)
+    f.write("model:\n  provider: %s\n  model: %s\n" % (PROVIDER, MODEL))
+    f.write(os.environ.get(f"ABDEFER_{ARM.upper()}_CONFIG_YAML", ""))
 
 os.environ["SCOUT_HOME"] = scout_home
 os.environ["TERMINAL_CWD"] = workspace
@@ -212,9 +220,9 @@ TOOLSETS = ["file", "terminal", "search", "web", "todo", "session_search",
 from run_agent import AIAgent  # noqa: E402
 
 agent = AIAgent(
-    base_url="https://openrouter.ai/api/v1",
-    api_key=os.environ["OPENROUTER_API_KEY"],
-    provider="openrouter",
+    base_url=BASE_URL,
+    api_key=os.environ[KEY_VAR],
+    provider=PROVIDER,
     model=MODEL,
     quiet_mode=True,
     skip_context_files=True,
@@ -283,6 +291,9 @@ raw_xml_noise = False
 for m in messages:
     if m.get("role") == "assistant":
         api_turns += 1
+        # Native server tool search (Anthropic): searches ride the server blocks, not tool_calls.
+        bridge_calls += sum(1 for b in (m.get("anthropic_server_blocks") or [])
+                            if isinstance(b, dict) and b.get("type") == "server_tool_use")
         if "<function=" in (m.get("content") or ""):
             raw_xml_noise = True
         for tc in (m.get("tool_calls") or []):
