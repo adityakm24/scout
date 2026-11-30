@@ -1393,7 +1393,7 @@ def _consume_ephemeral_max_output(agent):
 
 def _build_anthropic_kwargs(agent, api_messages, tools_for_api, reasoning_config, request_overrides):
     from agent.anthropic_context_management import anthropic_context_management
-    from agent.tool_disclosure import request_tools
+    from agent.tool_disclosure import request_tools, search_guidance
     tools_for_api, tool_search = request_tools(agent, tools_for_api)
     ctx_len = getattr(agent, "context_compressor", None)
     ephemeral_out = _consume_ephemeral_max_output(agent)
@@ -1406,7 +1406,8 @@ def _build_anthropic_kwargs(agent, api_messages, tools_for_api, reasoning_config
         base_url=getattr(agent, "_anthropic_base_url", None),
         fast_mode=request_overrides.get("speed") == "fast",
         drop_context_1m_beta=bool(getattr(agent, "_oauth_1m_beta_disabled", False)),
-        context_management=anthropic_context_management(agent, api_messages), tool_search=tool_search)
+        context_management=anthropic_context_management(agent, api_messages), tool_search=tool_search,
+        tool_search_guidance=search_guidance(agent) if tool_search else None)
 
 
 def _build_bedrock_kwargs(agent, api_messages, tools_for_api):

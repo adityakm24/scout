@@ -619,6 +619,7 @@ def build_anthropic_kwargs(
     is_oauth: bool = False, preserve_dots: bool = False, context_length: Optional[int] = None,
     base_url: str | None = None, fast_mode: bool = False, drop_context_1m_beta: bool = False,
     context_management: Optional[Dict[str, Any]] = None, tool_search: bool = False,
+    tool_search_guidance: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Build kwargs for anthropic.messages.create(). ``max_tokens`` is the OUTPUT cap for one
     response; ``context_length`` is the TOTAL window (input + output). ``max_tokens=None`` uses the
@@ -630,7 +631,8 @@ def build_anthropic_kwargs(
     ``fast_mode`` adds ``extra_body.speed="fast"`` plus the fast-mode beta on native Anthropic only;
     ``context_management`` (``agent/anthropic_context_management.py``) likewise, with its betas;
     ``tool_search`` (``agent/tool_disclosure.py``) sends tools marked ``defer_loading`` deferred plus
-    the server tool search tool."""
+    the server tool search tool, and appends ``tool_search_guidance`` (what can be searched for) to
+    the system prompt."""
     system, anthropic_messages = convert_messages_to_anthropic(messages, base_url=base_url, model=model)
     anthropic_tools = convert_tools_to_anthropic(tools) if tools else []
     native = not _is_third_party_anthropic_endpoint(base_url)
@@ -656,6 +658,8 @@ def build_anthropic_kwargs(
     kwargs: Dict[str, Any] = {"model": model, "messages": anthropic_messages, "max_tokens": effective_max_tokens}
     if system:
         kwargs["system"] = system
+    if tool_search and tool_search_guidance and anthropic_tools and tool_choice != "none":
+        kwargs["system"] = system = _append_system_block(system, tool_search_guidance)
     if anthropic_tools:
         kwargs["tools"] = anthropic_tools
         if tool_choice == "none":
@@ -706,6 +710,17 @@ def build_anthropic_kwargs(
         betas = _common_betas_for_base_url(base_url, drop_context_1m_beta=drop_context_1m_beta)
         kwargs["extra_headers"] = _beta_header(betas + (_OAUTH_ONLY_BETAS if is_oauth else []) + extra_betas)
     return kwargs
+
+
+def _append_system_block(system: Any, text: str) -> List[Dict[str, Any]]:
+    """``system`` + one trailing text block. The system prompt's cache breakpoint (on its last
+    block) moves onto the new block so the cached prefix still ends at the end of ``system``."""
+    blocks = [{"type": "text", "text": system}] if isinstance(system, str) and system else [
+        dict(b) for b in (system if isinstance(system, list) else ())]
+    block: Dict[str, Any] = {"type": "text", "text": text}
+    if blocks and isinstance(blocks[-1].get("cache_control"), dict):
+        block["cache_control"] = blocks[-1].pop("cache_control")
+    return blocks + [block]
 
 
 def _bind_thinking_leniently(kwargs: Dict[str, Any], anthropic_messages: List[Dict[str, Any]], model: str) -> bool:

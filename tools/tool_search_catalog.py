@@ -259,13 +259,17 @@ def hidden_declared_sources() -> List[Dict[str, Any]]:
 
 
 def build_catalog_listing_with_form(
-    deferrable: List[Dict[str, Any]], *, max_tokens: int = 4000) -> Tuple[Optional[str], str]:
+    deferrable: List[Dict[str, Any]], *, max_tokens: int = 4000, header: Optional[str] = None,
+    search_name: str = TOOL_SEARCH_NAME,
+) -> Tuple[Optional[str], str]:
     """Render the deferred-catalog manifest: ``- name: short desc`` lines grouped per source.
     Returns ``(text, form)``; form is ``"full"``, ``"names"``, ``"mixed"`` (oversized servers
     collapsed to a name + count line), ``"groups"`` (every server summarized) or ``"none"``
     (over budget even summarized -> text is None). Ordering is deterministic (sorted groups
     and tools) so the block is byte-stable — the request prefix stays cacheable. Degradation
-    is PER SERVER, largest first: one huge server must not cost a small one its listing."""
+    is PER SERVER, largest first: one huge server must not cost a small one its listing.
+    ``header`` / ``search_name`` name the route's own discovery tools (the bridge's by default;
+    the native Anthropic route names its server tool search)."""
     groups: Dict[str, List[Tuple[str, str]]] = {}
     for td in deferrable:
         fn = _fn(td)
@@ -283,7 +287,7 @@ def build_catalog_listing_with_form(
         tools = sorted(groups[label])
         if mode == "summary":
             return (f"{label} ({len(tools)} tools — names not listed; "
-                    f"discover via `{TOOL_SEARCH_NAME}`)")
+                    f"discover via `{search_name}`)")
         lines = [f"{label} tools ({len(tools)}):"]
         if mode == "full":
             lines.extend(f"- {name}: {desc}" if desc else f"- {name}" for name, desc in tools)
@@ -291,8 +295,8 @@ def build_catalog_listing_with_form(
             lines.append(", ".join(name for name, _ in tools))
         return "\n".join(lines)
 
-    header = ("Deferred tool catalog (call schemas via "
-              f"`{TOOL_DESCRIBE_NAME}`, invoke via `{TOOL_CALL_NAME}`):")
+    header = header or ("Deferred tool catalog (call schemas via "
+                        f"`{TOOL_DESCRIBE_NAME}`, invoke via `{TOOL_CALL_NAME}`):")
 
     def assemble_if_fits(modes: Dict[str, str]) -> Optional[str]:
         available_blocks = {label: render_group(label, modes[label]) for label in groups}

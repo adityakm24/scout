@@ -17,7 +17,7 @@ from anthropic.types import Message
 
 import model_tools  # noqa: F401  (registers the built-in tools the deferral policy reads)
 from agent.anthropic_adapter import build_anthropic_kwargs
-from agent.tool_disclosure import ANTHROPIC_TOOL_SEARCH_TOOL, request_tools, resolve_strategy
+from agent.tool_disclosure import ANTHROPIC_TOOL_SEARCH_TOOL, request_tools, resolve_strategy, search_guidance
 from agent.transports.anthropic import AnthropicTransport
 from tools.tool_search import bridge_tool_schemas
 
@@ -49,11 +49,14 @@ def _request(agent, cache_marker=True) -> dict:
     if cache_marker:
         sent[-1]["cache_control"] = {"type": "ephemeral"}
     tools, tool_search = request_tools(agent, sent)
-    return build_anthropic_kwargs(agent.model, [{"role": "user", "content": "hi"}], tools, None, None,
-                                  tool_search=tool_search)
+    messages = [{"role": "system", "content": "You are Scout."}, {"role": "user", "content": "hi"}]
+    return build_anthropic_kwargs(agent.model, messages, tools, None, None, tool_search=tool_search,
+                                  tool_search_guidance=search_guidance(agent) if tool_search else None)
 
 
 def test_native_route_defers_all_but_always_loaded_and_freezes_the_list(served):
+    """Also: the system prompt tells the model which deferred tools exist and to search before
+    claiming one is missing (a model never searches for what it does not know exists)."""
     served[:] = [_tool("session_search")]  # deferred by the bridge, so not in agent.tools
     agent = _agent(tools=[_tool("terminal"), _tool("memory"), _tool("web_search"), _tool("skill_view"),
                           *bridge_tool_schemas(1, listing="- session_search")])
@@ -70,8 +73,16 @@ def test_native_route_defers_all_but_always_loaded_and_freezes_the_list(served):
     assert any("cache_control" in t for t in loaded)
     assert deferred <= agent.valid_tool_names  # a tool loaded by search is callable by its own name
 
+    guidance = first["system"][-1]["text"]
+    assert "tool_search_tool_bm25" in guidance
+    assert all(name in guidance for name in deferred)
+    assert json.dumps(_request(agent)["system"]) == json.dumps(first["system"])
+
     served.append(_tool("aaa_late_tool"))  # registered mid-session
-    assert json.dumps(_request(agent)["tools"]) == json.dumps(first["tools"])
+    later = _request(agent)
+    assert json.dumps(later["tools"]) == json.dumps(first["tools"])
+    assert json.dumps(later["system"]) == json.dumps(first["system"])
+    assert "aaa_late_tool" not in json.dumps(later)
 
 
 def test_other_routes_keep_the_bridge_and_a_plugin_can_declare_native(served, monkeypatch):

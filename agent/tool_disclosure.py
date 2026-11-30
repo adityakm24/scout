@@ -18,6 +18,11 @@ Cache safety: the native request's tool list (which tools, in what order, which 
 built once per tool snapshot and reused, so it is byte-stable for the conversation; a tool loaded
 by search is expanded server-side from a ``tool_reference`` and never reorders ``tools[]``.
 
+The model is told what it can search for: the native plan carries a frozen guidance block (search
+instruction + budgeted catalog of the deferred tools, the bridge's renderer) that the request
+appends to the system prompt — Anthropic's guidance for tool search is to describe the available
+tool categories there. It is built once with the plan, so it is byte-stable for the conversation.
+
 Config (``config.yaml``): ``tools.always_loaded`` — tools that stay loaded on the native route
 (the server search tool is always loaded too); ``tools.tool_search.native: auto|off``.
 """
@@ -131,6 +136,7 @@ class _NativePlan:
     key: Tuple[str, ...]
     tools: Tuple[Dict[str, Any], ...]  # loaded first, then deferred (``defer_loading: True``)
     deferred: FrozenSet[str]
+    guidance: Optional[str]  # system text: search instruction + deferred catalog listing
 
 
 def _stays_loaded(name: str, settings: DisclosureSettings) -> bool:
@@ -177,9 +183,53 @@ def _native_plan(agent: Any) -> _NativePlan:
     loaded = [copy.deepcopy(t) for t in candidates if _stays_loaded(_tool_name(t), settings)]
     deferred = [{**copy.deepcopy(t), "defer_loading": True} for t in candidates
                 if not _stays_loaded(_tool_name(t), settings)]
-    plan = _NativePlan(key=key, tools=tuple(loaded + deferred), deferred=frozenset(map(_tool_name, deferred)))
+    plan = _NativePlan(key=key, tools=tuple(loaded + deferred), deferred=frozenset(map(_tool_name, deferred)),
+                       guidance=_search_guidance(agent, deferred))
     agent._native_disclosure_plan = plan
     return plan
+
+
+_SEARCH_TOOL_NAME = ANTHROPIC_TOOL_SEARCH_TOOL["name"]
+_GUIDANCE = (
+    "Tool search: more tools are connected than are loaded right now. Before you say a capability, "
+    f"app or integration is unavailable, search for it with `{_SEARCH_TOOL_NAME}` (a short "
+    "natural-language query naming the app and action, e.g. \"calendar search events\" or \"web "
+    "search\"); matching tools load and you then call them by name. Every tool listed below exists in "
+    "this session — load it by searching its name, never claim it is missing.")
+_LISTING_HEADER = f"Deferred tools (load with `{_SEARCH_TOOL_NAME}`, then call by name):"
+
+
+def _search_guidance(agent: Any, deferred: List[Dict[str, Any]]) -> Optional[str]:
+    """Instruction + catalog of the deferred tools, frozen with the plan. Without it a model never
+    searches for a capability it does not know exists (live: Haiku 5.5 said it had no calendar
+    tool while ``search_calendar_events`` was deferred). Same budgeted, deterministic renderer as
+    the bridge's listing (``tools.tool_search.listing_max_tokens`` / ``threshold_pct``),
+    degrading full -> names -> per-server summary."""
+    if not deferred:
+        return None
+    from tools.tool_search import ToolSearchConfig, listing_token_budget
+    from tools.tool_search_catalog import build_catalog_listing_with_form
+    try:
+        from scout_backend.config import load_config_readonly
+        raw = ((load_config_readonly() or {}).get("tools") or {}).get("tool_search")
+    except Exception:
+        raw = None
+    config = ToolSearchConfig.from_raw(raw)
+    context_length = getattr(getattr(agent, "context_compressor", None), "context_length", None)
+    listing = None
+    if config.listing != "off":
+        listing, _form = build_catalog_listing_with_form(
+            [{k: v for k, v in t.items() if k != "defer_loading"} for t in deferred],
+            max_tokens=listing_token_budget(config, context_length if isinstance(context_length, int) else None),
+            header=_LISTING_HEADER, search_name=_SEARCH_TOOL_NAME)
+    return _GUIDANCE + ("\n\n" + listing if listing else "")
+
+
+def search_guidance(agent: Any) -> Optional[str]:
+    """The frozen tool-search guidance of the agent's native plan (call after ``request_tools`` says
+    native tool search is on)."""
+    plan = getattr(agent, "_native_disclosure_plan", None)
+    return plan.guidance if isinstance(plan, _NativePlan) else None
 
 
 def request_tools(agent: Any, tools_for_api: Optional[List[Dict[str, Any]]]) -> Tuple[Optional[List[Dict[str, Any]]], bool]:
@@ -207,5 +257,5 @@ def request_tools(agent: Any, tools_for_api: Optional[List[Dict[str, Any]]]) -> 
 
 __all__ = [
     "ANTHROPIC_TOOL_SEARCH_TOOL", "STRATEGY_BRIDGE", "STRATEGY_NATIVE_ANTHROPIC",
-    "STRATEGY_NONE", "disclosure_settings", "request_tools", "resolve_strategy",
+    "STRATEGY_NONE", "disclosure_settings", "request_tools", "resolve_strategy", "search_guidance",
 ]
