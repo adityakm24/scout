@@ -83,7 +83,9 @@ def _build_agent(parent_agent: Any, task: BrowseTask):
 
 
 def _goal_message(task: BrowseTask) -> str:
-    return f"Start at {task.start_url}\nGoal: {task.goal}"
+    local = (f"\nThe person is in country {task.country}: use that country's version of sites (search there, "
+             "not on the US site), its currency and its units." if task.country else "")
+    return f"Start at {task.start_url}\nGoal: {task.goal}{local}"
 
 
 def _audit(scope: BrowseScope, messages: List[Dict[str, Any]]) -> None:
@@ -106,6 +108,16 @@ def _audit(scope: BrowseScope, messages: List[Dict[str, Any]]) -> None:
             scope.record(name, domain=url_host(url) if isinstance(url, str) else "", target=target)
 
 
+class _AgentRunFailed(Exception):
+    """The Browser Agent's conversation ended on a failed model call, not on an answer."""
+
+
+def _failed(error: str) -> Dict[str, Any]:
+    """A code-written failure. ``blocked``/``policy_blocked`` stays for real policy refusals: every
+    outage and crash used to wear that label, so the person was told a site blocked them."""
+    return {**BrowseOutcome("failed", "other").as_dict(), "error": error}
+
+
 # One sandboxed browser: tasks run one at a time, each with only its own domains reachable.
 _browser_lock = threading.Lock()
 
@@ -125,18 +137,24 @@ def _sandboxed_browser(task: BrowseTask):
 def run_browse_task(parent_agent: Any, task: BrowseTask) -> Dict[str, Any]:
     """Run *task* and return what the User Agent may see: outcome + metadata log."""
     from agent.agent_bridge.sandboxes import SandboxUnavailable
+    from tools.bot_desktop import lease
 
+    if lease.human_holds():
+        # Starting a task restarts Chromium: it would close the page under the person's hands.
+        return {**_failed("The person has control of the browser. Ask them to hand it back, then try again."),
+                "visited_domains": [], "action_log": []}
     try:
         with _sandboxed_browser(task):
             return _run_in_scope(parent_agent, task)
     except SandboxUnavailable as exc:
         logger.warning("browse task refused: the browser sandbox is unavailable (%s)", exc)
-        return {**blocked("policy_blocked").as_dict(), "visited_domains": [], "action_log": []}
+        return {**_failed("The browser sandbox is unavailable right now."), "visited_domains": [], "action_log": []}
 
 
 def _run_in_scope(parent_agent: Any, task: BrowseTask) -> Dict[str, Any]:
     task_id = f"browse-{uuid.uuid4().hex[:12]}"
     outcome: BrowseOutcome
+    error = ""
     loc_cb = getattr(parent_agent, "device_location_callback", None)
     initial_loc = getattr(parent_agent, "_last_device_location", None)
 
@@ -154,6 +172,10 @@ def _run_in_scope(parent_agent: Any, task: BrowseTask) -> Dict[str, Any]:
             with delegated_child_context(str(getattr(agent, "session_id", "") or "")):
                 result = agent.run_conversation(user_message=_goal_message(task), task_id=task_id)
                 messages = list(result.get("messages") or [])
+                if result.get("failed"):
+                    # The model call itself failed: its "answer" is an error string, and asking it to
+                    # restate the format would fail the same way.
+                    raise _AgentRunFailed(str(result.get("failure_reason") or "error"))
                 try:
                     outcome = parse_browse_outcome(result.get("final_response") or "", task)
                 except BridgeError as first_error:
@@ -163,25 +185,31 @@ def _run_in_scope(parent_agent: Any, task: BrowseTask) -> Dict[str, Any]:
                                       "with only the JSON object described in your instructions, nothing else."),
                         conversation_history=messages, task_id=task_id)
                     messages = list(result.get("messages") or messages)
+                    if result.get("failed"):
+                        raise _AgentRunFailed(str(result.get("failure_reason") or "error"))
                     outcome = parse_browse_outcome(result.get("final_response") or "", task)
             _audit(scope, messages)
             # NeMo Guardrails re-checks the canonical outcome: the values exactly as they will cross.
             if not guard.allows(json.dumps(outcome.as_dict(), ensure_ascii=False), task):
                 logger.warning("browse task %s: answer refused by the NeMo Guardrails rail", task_id)
                 outcome = blocked("policy_blocked")
+        except _AgentRunFailed as exc:
+            logger.warning("browse task %s: the Browser Agent's model call failed (%s)", task_id, exc)
+            outcome, error = BrowseOutcome("failed", "other"), f"The Browser Agent's model call failed ({exc})."
         except BridgeError as exc:
             logger.warning("browse task %s: answer refused by the protocol (%s)", task_id, exc)
-            outcome = blocked("policy_blocked")
+            outcome, error = BrowseOutcome("failed", "other"), "The Browser Agent did not return a usable answer."
         except guard.GuardUnavailable as exc:
             logger.warning("browse task %s: NeMo Guardrails unavailable (%s)", task_id, exc)
-            outcome = blocked("policy_blocked")
+            outcome, error = BrowseOutcome("failed", "other"), "The safety check on browse answers is unavailable."
         except Exception:
             logger.exception("browse task %s failed", task_id)
-            outcome = BrowseOutcome("failed", "other")
+            outcome, error = BrowseOutcome("failed", "other"), "The browse task crashed."
         finally:
             if agent is not None:
                 try:
                     agent.close()
                 except Exception:
                     logger.debug("browser agent close failed", exc_info=True)
-        return {**outcome.as_dict(), "visited_domains": list(scope.domains), "action_log": list(scope.actions)}
+        out = {**outcome.as_dict(), "visited_domains": list(scope.domains), "action_log": list(scope.actions)}
+        return {**out, "error": error} if error else out

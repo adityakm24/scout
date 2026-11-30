@@ -72,6 +72,7 @@ class BrowseTask:
     allowed_domains: Tuple[str, ...]
     placeholders: Tuple[str, ...] = ()
     result_fields: Dict[str, ResultField] = field(default_factory=dict)
+    country: str = ""  # ISO 3166-1 alpha-2; code-validated, so no free text reaches the Browser Agent
 
 
 @dataclass(frozen=True)
@@ -90,13 +91,12 @@ class BrowseOutcome:
         return out
 
 
-_MULTI_LABEL_TLDS = frozenset({"co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "co.in", "co.jp", "co.nz", "com.br"})
-
-
 def host_allowed(host: str, allowed_domains: Tuple[str, ...]) -> bool:
-    """*host* is an allowed domain or a subdomain of one (plus root/www of a named subdomain such as
-    ``maps.google.com`` -> ``www.google.com``). No list means the whole public web (the egress proxy
-    keeps the browser off private networks either way)."""
+    """*host* is an allowed domain or a subdomain of one, never a parent: without a public-suffix
+    list, a parent of ``alice.github.io`` cannot be told from a registrable domain, so naming a
+    subdomain never opens its parent (name ``google.com`` to reach both ``maps.`` and ``www.``).
+    No list means the whole public web (the egress proxy keeps the browser off private networks
+    either way)."""
     host = (host or "").lower().rstrip(".")
     if not host:
         return False
@@ -104,14 +104,8 @@ def host_allowed(host: str, allowed_domains: Tuple[str, ...]) -> bool:
         return True
     for d in allowed_domains:
         base = (d or "").lower().strip().lstrip(".").rstrip(".")
-        if not base:
-            continue
-        if host == base or host.endswith("." + base):
+        if base and (host == base or host.endswith("." + base)):
             return True
-        if "." in base:
-            parent = base.split(".", 1)[1]
-            if "." in parent and parent not in _MULTI_LABEL_TLDS and host in (parent, f"www.{parent}"):
-                return True
     return False
 
 
@@ -159,7 +153,10 @@ def parse_browse_task(raw: Dict[str, Any]) -> BrowseTask:
     if not isinstance(fields_raw, dict) or len(fields_raw) > MAX_FIELDS:
         raise BridgeError(f"result_fields must be an object of at most {MAX_FIELDS} fields")
     fields = {str(name): _parse_field(str(name), spec, FIELD_TYPES) for name, spec in fields_raw.items()}
-    return BrowseTask(goal.strip(), start_url, domains_t, tuple(dict.fromkeys(placeholders)), fields)
+    country = str(raw.get("country") or "").strip().upper()
+    if country and not re.fullmatch(r"[A-Z]{2}", country):
+        raise BridgeError("country must be a two-letter ISO code such as IN or US (or be left out)")
+    return BrowseTask(goal.strip(), start_url, domains_t, tuple(dict.fromkeys(placeholders)), fields, country)
 
 
 _FIELD_HELP = ('{"price": {"type": "number"}, "products": {"type": "list", "items": {"name": {"type": '

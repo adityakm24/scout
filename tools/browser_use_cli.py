@@ -771,6 +771,7 @@ BROWSER_EXEC_SCHEMA = {
 # lack ``terminal`` never see it (model_tools._compute_tool_definitions). check_fn only
 # answers "is Browser Use mode configured"; surface policy lives with the session.
 from tools.registry import registry
+from tools.tool_risk import untrusted
 
 registry.register(
     name="browser_exec",
@@ -784,4 +785,5 @@ registry.register(
     check_fn=is_browser_use_cli_mode,
     dynamic_schema_overrides=_dynamic_schema_overrides,
     emoji="🌐",
+    risk=untrusted("browser", effects="external", approval="always", action="run a browser command"),
 )

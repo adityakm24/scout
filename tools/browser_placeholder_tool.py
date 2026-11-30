@@ -12,6 +12,7 @@ import secrets
 from typing import Any, Dict, Optional
 
 from tools.registry import registry
+from tools.tool_risk import untrusted
 
 BROWSER_FILL_PLACEHOLDER_SCHEMA = {
     "name": "browser_fill_placeholder",
@@ -70,7 +71,7 @@ def browser_fill_placeholder(placeholder: str, task_id: Optional[str] = None) ->
     if lease.human_holds():
         return _fail("The person has taken control of the browser. Wait, then try again.", "human_has_control")
     try:
-        with BrowserScreen() as screen:
+        with BrowserScreen(agent=True) as screen:
             return _fill(screen, scope, placeholder)
     except ScreenUnavailable as exc:
         return _fail(str(exc), "browser_unavailable")
@@ -225,4 +226,5 @@ registry.register(
     handler=_handle,
     check_fn=_check,
     emoji="🔒",
+    risk=untrusted("browser", effects="external"),
 )

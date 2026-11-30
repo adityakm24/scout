@@ -1,13 +1,11 @@
-"""The phone loads /app/ from this backend; that HTML must carry the live session token.
+"""The master session token stays off every page the tailnet (or any non-loopback Host) can load.
 
-A pairing token kept on the phone 403s /api/ws after a backend restart, while public
-/api/status still answers — quiet recovery then flickers Connecting ↔ handshake error.
+`tailscale serve --tls-terminated-tcp` forwards plain TCP from 127.0.0.1, so a tailnet device can
+send any Host, ``Host: 127.0.0.1`` included; only the listener it arrived on tells it apart. The
+phone authenticates with its own paired-device token instead (phone_devices.py).
 """
 
 from __future__ import annotations
-
-import json
-import re
 
 from fastapi import FastAPI
 from starlette.testclient import TestClient
@@ -35,22 +33,27 @@ def _client(tmp_path, monkeypatch, *, gated: bool):
     return TestClient(spa), app_dist
 
 
-def test_app_index_injects_live_session_token(tmp_path, monkeypatch):
+def test_master_token_never_served_to_the_tailnet_or_a_non_loopback_host(tmp_path, monkeypatch):
     import scout_backend.web_server as ws
 
-    monkeypatch.setattr(ws, "_SESSION_TOKEN", "phone-live-token")
-    client, _dist = _client(tmp_path, monkeypatch, gated=False)
+    monkeypatch.setattr(ws, "_SESSION_TOKEN", "master-secret")
+    _client(tmp_path, monkeypatch, gated=False)  # writes both dists
+    (tmp_path / "web_dist" / "index.html").write_text("<html><head></head><body>spa</body></html>")
+    for headless in (False, True):
+        if headless:
+            monkeypatch.setenv("SCOUT_SERVE_HEADLESS", "1")
+        spa = FastAPI()
+        spa.state.auth_required = False
+        spa.state.phone_listener_port = 8443
+        dash.mount_spa(spa)
 
-    for path in ("/app/", "/app/index.html"):
-        resp = client.get(path)
-        assert resp.status_code == 200
-        assert "no-store" in resp.headers.get("cache-control", "")
-        match = re.search(
-            r"window\.__SCOUT_SESSION_TOKEN__\s*=\s*(\"(?:\\.|[^\"\\])*\")",
-            resp.text,
-        )
-        assert match, resp.text
-        assert json.loads(match.group(1)) == "phone-live-token"
+        for base in ("http://mac.tail1.ts.net", "http://evil.example", "http://127.0.0.1:8443"):
+            for path in ("/", "/app/", "/app/index.html", "/chat"):
+                resp = TestClient(spa, base_url=base).get(path)
+                assert "master-secret" not in resp.text, (headless, base, path)
+
+        # The desktop's own loopback fetch of `/` is how Electron recovers its token (#94227).
+        assert "master-secret" in TestClient(spa, base_url="http://127.0.0.1:9119").get("/").text
 
 
 def test_app_assets_are_not_rewritten(tmp_path, monkeypatch):

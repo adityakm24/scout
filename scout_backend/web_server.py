@@ -198,6 +198,11 @@ async def _lifespan(app: "FastAPI"):
     # the Desktop's 10s ready-probe timed out (GH-73083).
     _warm_gateway_module()
 
+    # Load the cron package here, once, before the cron ticker and request threads race to: a
+    # thread holding ``cron`` while another holds ``cron.jobs`` is an import deadlock, and the
+    # first /api/cron/jobs poll after a restart 500ed on it.
+    import cron  # noqa: F401
+
     # Snapshot the checkout revision so lazy-import paths (model picker) can
     # refuse with "restart required" after `scout update` replaced the code
     # (#86207); the update flow does not reliably restart the dashboard.
@@ -381,11 +386,28 @@ def _ssh_runtime_intact() -> bool:
 _DESKTOP_ATTACHMENT_WS_MAX_BYTES = 384 * 1024 * 1024
 
 
-# CORS: localhost origins only — allow_origins=["*"] on 0.0.0.0 would let any
-# website read/modify config and secrets.
+# CORS: exact origins only. Every page this backend serves is same-origin, Electron's renderer
+# calls over IPC and the dev servers proxy /api, so a cross-origin reader is only ever the desktop
+# renderer's dev server or the operator's ``dashboard.public_url``. Any other local page (a
+# localhost:8080 anything) must not read responses: ``/`` carries the session token.
+_DESKTOP_RENDERER_DEV_ORIGINS = frozenset({"http://127.0.0.1:5174", "http://localhost:5174"})
+
+
+def _cors_allowed_origins() -> frozenset[str]:
+    return _DESKTOP_RENDERER_DEV_ORIGINS | getattr(app.state, "public_origins", frozenset())
+
+
+class _ExactOriginCORSMiddleware(CORSMiddleware):
+    """CORS against :func:`_cors_allowed_origins`, read per request: ``dashboard.public_url`` is
+    resolved at startup (``_configure_auth_gate``), after this middleware is installed."""
+
+    def is_allowed_origin(self, origin: str) -> bool:
+        return origin in _cors_allowed_origins()
+
+
 app.add_middleware(
-    CORSMiddleware,
-    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
+    _ExactOriginCORSMiddleware,
+    allow_origins=[],
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -404,10 +426,29 @@ def _has_valid_session_token(request: Request) -> bool:
     older dashboard bundles.
     """
     session_header = request.headers.get(_SESSION_HEADER_NAME, "")
-    if session_header and hmac.compare_digest(session_header.encode(), _SESSION_TOKEN.encode()):
+    if session_header and _session_credential_ok(session_header, request.scope):
         return True
     auth = request.headers.get("authorization", "")
-    return hmac.compare_digest(auth.encode(), f"Bearer {_SESSION_TOKEN}".encode())
+    return auth.startswith("Bearer ") and _session_credential_ok(auth[len("Bearer "):], request.scope)
+
+
+def _session_credential_ok(token: str, scope) -> bool:
+    """The one session-credential check for REST headers, ``?token=`` links and /api/ws.
+
+    The master token counts only on the desktop's listener; on the phone listener (all tailnet
+    traffic, web_server_phone.py) it is refused, so a token that leaked to the tailnet opens
+    nothing. A paired phone's own token counts on both (phone_devices.py).
+    """
+    if not token:
+        return False
+    from scout_backend.web_server_phone import is_phone_listener
+
+    if not is_phone_listener(scope) and hmac.compare_digest(token.encode(), _SESSION_TOKEN.encode()):
+        return True
+    from scout_backend import phone_devices
+
+    headers = dict(scope.get("headers") or [])
+    return phone_devices.verify(token, headers.get(b"user-agent", b"").decode("latin-1"))
 
 
 # Routes that may also authenticate via ``?token=`` (download links opened by
@@ -418,8 +459,7 @@ _QUERY_TOKEN_API_PATHS: frozenset[str] = frozenset({"/api/files/download"})
 def _has_valid_query_token(request: Request, path: str) -> bool:
     if path not in _QUERY_TOKEN_API_PATHS:
         return False
-    token = request.query_params.get("token", "")
-    return bool(token) and hmac.compare_digest(token.encode(), _SESSION_TOKEN.encode())
+    return _session_credential_ok(request.query_params.get("token", ""), request.scope)
 
 
 def _require_token(request: Request) -> None:
@@ -459,6 +499,20 @@ def _dashboard_public_hosts() -> frozenset[str]:
     except ValueError:
         hostname = None
     return frozenset({hostname.lower()}) if hostname else frozenset()
+
+
+def _dashboard_public_origins() -> frozenset[str]:
+    """The browser origin of ``dashboard.public_url`` (scheme://host[:port]), for CORS."""
+    from scout_backend.dashboard_auth.prefix import resolve_public_url
+
+    public_url = resolve_public_url()
+    try:
+        parsed = urllib.parse.urlparse(public_url) if public_url else None
+    except ValueError:
+        parsed = None
+    if not parsed or parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return frozenset()
+    return frozenset({f"{parsed.scheme}://{parsed.netloc.lower()}"})
 
 
 def should_require_auth(host: str, allow_public: bool = False) -> bool:
@@ -569,19 +623,26 @@ def _is_accepted_host(
 
 
 def _tailnet_hostname() -> str:
-    """This machine's MagicDNS name, or "" when Tailscale is off. Cached in phone.tailnet_hostname."""
-    from scout_backend.web_routers.phone import tailnet_hostname
+    """This machine's MagicDNS name, or "" when Tailscale is off. Never blocks: the lookup shells out
+    to `tailscale status` (15s timeout) on a thread, see phone.tailnet_hostname_nowait."""
+    from scout_backend.web_routers.phone import tailnet_hostname_nowait
 
-    return tailnet_hostname()
+    return tailnet_hostname_nowait()
 
 
-def _host_is_accepted(host_header: str, bound_host: str, trusted_public_hosts: frozenset[str] = frozenset()) -> bool:
-    """Loopback and declared public hosts, plus this machine's own tailnet name.
+def _host_is_accepted(
+    host_header: str, bound_host: str, trusted_public_hosts: frozenset[str] = frozenset(), *,
+    phone_listener: bool = False,
+) -> bool:
+    """Loopback and declared public hosts; on the phone listener, also this machine's tailnet name.
 
-    Tailscale's HTTPS proxy keeps the tailnet name in Host. Any other name is still a rebinding attempt.
+    Tailscale Serve keeps the tailnet name in Host and forwards only to the phone listener, so the
+    desktop's listener never accepts it. Any other name is still a rebinding attempt.
     """
     if _is_accepted_host(host_header, bound_host, trusted_public_hosts):
         return True
+    if not phone_listener:
+        return False
     tailnet = _tailnet_hostname()
     if not tailnet:
         return False
@@ -593,8 +654,19 @@ async def host_header_middleware(request: Request, call_next):
     """Reject requests whose Host header doesn't match the bound interface (DNS rebinding, GHSA-ppp5-vxwm-4cf7)."""
     # app.state.bound_host is set by start_server() at listen time.
     bound_host = getattr(app.state, "bound_host", None)
+    phone_listener = False
+    if bound_host:
+        from scout_backend.web_server_phone import is_phone_listener
+
+        phone_listener = is_phone_listener(request.scope)
+        if phone_listener:
+            # Fill the tailnet-name cache off the event loop before the sync check reads it.
+            from scout_backend.web_routers.phone import tailnet_hostname_async
+
+            await tailnet_hostname_async()
     if bound_host and not _host_is_accepted(
-        request.headers.get("host", ""), bound_host, getattr(app.state, "trusted_public_hosts", frozenset())
+        request.headers.get("host", ""), bound_host, getattr(app.state, "trusted_public_hosts", frozenset()),
+        phone_listener=phone_listener,
     ):
         return JSONResponse(
             status_code=400,
@@ -964,6 +1036,7 @@ from scout_backend.web_routers import (  # noqa: E402
     mcp as _mcp_routes,
     google_workspace as _google_workspace_routes,
     ops as _ops_routes,
+    memory as _memory_routes,
     skills as _skills_routes,
     tools as _tools_routes,
     analytics as _analytics_routes,
@@ -996,6 +1069,7 @@ app.include_router(_cron_routes.router)
 app.include_router(_mcp_routes.router)
 app.include_router(_google_workspace_routes.router)
 app.include_router(_ops_routes.router)
+app.include_router(_memory_routes.router)
 app.include_router(_skills_routes.hub_router)
 app.include_router(_profiles_routes.router)
 app.include_router(_skills_routes.router)
@@ -1118,6 +1192,7 @@ def _configure_auth_gate(
     # config. A non-loopback public hostname engages the gate even on a loopback
     # backend, else the SPA's local session token becomes remotely reachable.
     app.state.trusted_public_hosts = _dashboard_public_hosts()
+    app.state.public_origins = _dashboard_public_origins()
     # auth_required drives middleware, SPA-token injection, WS auth, the
     # startup refusal, the gate-on banner and uvicorn proxy_headers.
     if _desktop_loopback_auth_exempt(host, ssh_session_token, ssh_owner_nonce):
@@ -1577,7 +1652,16 @@ def start_server(
                 initial_profile=initial_profile,
                 start_mcp_discovery_after_bind=start_mcp_discovery_after_bind,
             )
+            phone_server = None
+            try:
+                from scout_backend.web_server_phone import start_phone_listener
+
+                phone_server = await start_phone_listener(app, config)
+            except Exception:  # noqa: BLE001 — the phone is optional; the desktop backend is not
+                _log.warning("phone listener failed to start", exc_info=True)
             await server.main_loop()
+            if phone_server is not None and phone_server.started:
+                await phone_server.shutdown()
             if server.started:
                 await server.shutdown()
 

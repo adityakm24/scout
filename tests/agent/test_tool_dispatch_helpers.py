@@ -2,7 +2,7 @@
 delimiter wrapping that hardens against indirect prompt injection (#496).
 
 Promptware defense: results from tools that fetch attacker-controllable content
-(web_extract, browser_*, mcp_*) get wrapped in <untrusted_tool_result>…</…> so
+(declared untrusted at registration: web_extract, browser_*, MCP tools) get wrapped in <untrusted_tool_result>…</…> so
 the model treats them as data, not instructions. The wrapper is intentionally
 NOT a regex scan — it's an unconditional architectural mark on every result
 from a known-untrusted source.
@@ -62,7 +62,7 @@ class TestUntrustedWrapping:
     def test_wraps_string_content_from_high_risk_tool(self):
         result = _maybe_wrap_untrusted("web_extract", SAMPLE_LONG_TEXT)
         assert isinstance(result, str)
-        assert result.startswith('<untrusted_tool_result source="web_extract">')
+        assert result.startswith('<untrusted_tool_result source="web_extract" kind="web">')
         assert result.endswith("</untrusted_tool_result>")
         assert SAMPLE_LONG_TEXT in result
 
@@ -96,7 +96,7 @@ class TestUntrustedWrapping:
         ]
         result = _maybe_wrap_untrusted("browser_snapshot", multimodal)
         assert result[0]["text"].startswith(
-            '<untrusted_tool_result source="browser_snapshot">'
+            '<untrusted_tool_result source="browser_snapshot" kind="browser">'
         )
         assert long_text in result[0]["text"]
         assert result[1] is multimodal[1]  # image part untouched
@@ -152,7 +152,7 @@ class TestMakeToolResultMessage:
         assert msg["tool_call_id"] == "call_2"
         assert isinstance(msg["content"], str)
         assert msg["content"].startswith(
-            '<untrusted_tool_result source="web_extract">'
+            '<untrusted_tool_result source="web_extract" kind="web">'
         )
         assert SAMPLE_LONG_TEXT in msg["content"]
 
@@ -256,6 +256,18 @@ class TestUpstreamElisionDetection:
 class TestElisionNoticeWiring:
     """Notice appended once at construction time, before untrusted wrapping."""
 
+    @pytest.fixture(autouse=True)
+    def _mcp_tool(self):
+        # Untrusted-ness is what a tool declares at registration (an MCP tool: untrusted, kind mcp).
+        from tools.registry import registry
+        from tools.tool_risk import untrusted
+
+        registry.register(name="mcp_composio_search", toolset="mcp-composio",
+                          schema={"name": "mcp_composio_search", "parameters": {"type": "object"}},
+                          handler=lambda args, **kw: "", risk=untrusted("mcp"))
+        yield
+        registry.deregister("mcp_composio_search")
+
     def _elided(self) -> str:
         return '{"items": ["' + "x" * 1_200 + '"], "has_more": true}'
 
@@ -275,7 +287,7 @@ class TestElisionNoticeWiring:
     def test_untrusted_without_markers_unchanged(self):
         from agent.tool_dispatch_helpers import _maybe_append_elision_notice
         content = "y" * 2_000
-        assert _maybe_append_elision_notice("mcp_x", content) is content
+        assert _maybe_append_elision_notice("mcp_composio_search", content) is content
 
     def test_notice_inside_untrusted_wrapper(self):
         """Order: detect on raw -> append notice -> wrap. The notice must sit

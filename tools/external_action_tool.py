@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Tuple
 
 from tools.registry import registry
+from tools.tool_risk import ToolRisk
 
 _SCRIPT = (Path(__file__).resolve().parents[1] / "skills" / "productivity" / "google-workspace"
            / "scripts" / "google_api.py")
@@ -30,8 +31,14 @@ def _req(args: Dict[str, Any], *names: str) -> List[str]:
 
 
 def _clip(text: str) -> str:
+    """The card shows at most _MAX_BODY_IN_CARD characters of a long text, but the action sends all of
+    it, so a clipped card says how much the person is approving without seeing."""
     text = str(text or "")
-    return text if len(text) <= _MAX_BODY_IN_CARD else text[:_MAX_BODY_IN_CARD] + f"\n… ({len(text)} characters in all)"
+    if len(text) <= _MAX_BODY_IN_CARD:
+        return text
+    hidden = len(text) - _MAX_BODY_IN_CARD
+    return (text[:_MAX_BODY_IN_CARD]
+            + f"\n…(+{hidden} more characters not shown here; the full {len(text)} characters will be sent)")
 
 
 def _send_email(a):
@@ -131,7 +138,14 @@ def external_action(args: Dict[str, Any]) -> str:
     if not _approved(title, card):
         return json.dumps({"success": False, "error_type": "declined",
                            "error": "The person did not approve this. Do not retry; ask them what they want instead."})
-    proc = subprocess.run([sys.executable, str(_SCRIPT), *argv], capture_output=True, text=True, timeout=120)
+    from scout_constants import get_scout_home
+    from tools.environments.local import served_profile_child_env
+
+    # The script reads the Google account from SCOUT_HOME; the process env holds the LAUNCH profile's,
+    # so pin the session's own (served) home before spawning.
+    proc = subprocess.run([sys.executable, str(_SCRIPT), *argv], capture_output=True, text=True, encoding="utf-8",
+                          stdin=subprocess.DEVNULL, timeout=120,
+                          env=served_profile_child_env(target_home=get_scout_home(), inherit_credentials=False))
     if proc.returncode != 0:
         return json.dumps({"success": False, "error": (proc.stderr or proc.stdout).strip()[-600:]})
     try:
@@ -146,4 +160,5 @@ registry.register(
     schema=EXTERNAL_ACTION_SCHEMA,
     handler=lambda args, **kw: external_action(args),
     emoji="📤",
+    risk=ToolRisk(effects="external", approval="self"),  # its card is written by code from the exact arguments
 )

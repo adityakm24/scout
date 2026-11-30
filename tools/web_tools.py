@@ -471,6 +471,7 @@ def check_web_api_key() -> bool:
 
 # ─── Registry ─────────────────────────────────────────────────────────────────
 from tools.registry import registry, tool_error
+from tools.tool_risk import untrusted
 
 WEB_SEARCH_SCHEMA = {
     "name": "web_search",
@@ -520,7 +521,7 @@ registry.register(
     name="web_search", toolset="web", schema=WEB_SEARCH_SCHEMA,
     handler=lambda args, **kw: web_search_tool(args.get("query", ""), limit=args.get("limit", 5)),
     check_fn=check_web_api_key, requires_env=_web_requires_env(), emoji="🔍",
-    max_result_size_chars=100_000,
+    max_result_size_chars=100_000, risk=untrusted("search"),
 )
 async def _web_extract_in_scope(args: dict, task_id: Optional[str]) -> str:
     """``web_extract`` for a browse task reads only its allowed domains, like its browser."""
@@ -537,5 +538,5 @@ registry.register(
     name="web_extract", toolset="web", schema=WEB_EXTRACT_SCHEMA,
     handler=lambda args, **kw: _web_extract_in_scope(args, kw.get("task_id")),
     check_fn=check_web_api_key, requires_env=_web_requires_env(), is_async=True, emoji="📄",
-    max_result_size_chars=100_000,
+    max_result_size_chars=100_000, risk=untrusted("web"),
 )

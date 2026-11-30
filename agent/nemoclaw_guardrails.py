@@ -12,9 +12,10 @@ tool call, terminal stream, tool output, memory/skill write, and assistant outpu
    - Scans every inbound message across all platforms (Desktop, Web, Webhooks, Email/Chat
      bridges) for prompt injection, delimiter spoofing, and secret leakage before dispatch.
 3. **Pre-LLM Turn Input Rail (`pre_llm_call`)**:
-   - Scans every user turn (including pasted emails, forwarded messages, multimodal text,
-     and conversation history) for direct or indirect prompt injection, jailbreaks,
-     unicode tag smuggling, and social-engineering exfiltration requests.
+   - Scans each NEW user row once per session (the turn's message, pasted emails, forwarded
+     messages, multimodal text, /steer rows) for direct or indirect prompt injection, jailbreaks,
+     unicode tag smuggling, and social-engineering exfiltration requests; history it has already
+     scanned never re-alerts.
 4. **Universal Pre-Tool Execution Rail (`pre_tool_call`)**:
    - Inspects ALL tools and ALL arguments recursively:
      * Blocks destructive shell/code execution, reverse shells, and remote pipe-to-shell.
@@ -25,9 +26,10 @@ tool call, terminal stream, tool output, memory/skill write, and assistant outpu
        `browser_*`, `send_message`, and MCP tools (email/webhook sinks).
      * Blocks prompt-injection persistence into `memory`, `skill_manage`, and `cron` jobs.
 5. **Universal Terminal & Tool Output Rails (`transform_terminal_output`, `transform_tool_result`)**:
-   - Scans 100% of tool results and terminal outputs (regardless of tool name) for
-     indirect prompt injection, HTML comment smuggling, invisible Unicode tags, and
-     leaked secrets/private keys.
+   - Scans tool results and terminal outputs for indirect prompt injection, HTML comment
+     smuggling, invisible Unicode tags, and leaked secrets/private keys. The user's own files
+     (`read_file`, `search_files`) are never rewritten; web/browser/search/mail results carry
+     their warning inside the untrusted-content envelope (`agent/untrusted_content.py`).
 6. **Assistant Output Rail (`transform_llm_output` & `register_redaction_patterns`)**:
    - Redacts secrets/private keys and neutralizes markdown image beacon exfiltration
      (`![...](https://...)`) in assistant responses.
@@ -38,9 +40,12 @@ tool call, terminal stream, tool output, memory/skill write, and assistant outpu
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
+import threading
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -399,21 +404,63 @@ def _on_pre_gateway_dispatch(event: Any = None, **_: Any) -> Optional[Dict[str, 
     return None
 
 
+# Per-session digests of user rows the input rail has already scanned. Each row is scanned ONCE:
+# a turn alerts on what is new (its own message, a /steer row, a row injected since the last turn),
+# never again on history the model has already been warned about. Tool results are not scanned
+# here at all: the tool-result rail and the untrusted-content envelope met them at the boundary.
+_SCANNED_ROWS: "OrderedDict[str, set]" = OrderedDict()
+_SCANNED_ROWS_MAX_SESSIONS = 256
+_SCANNED_ROWS_MAX_PER_SESSION = 4096
+_scanned_rows_lock = threading.Lock()
+
+
+def _row_digest(content: Any) -> str:
+    return hashlib.sha256("\n".join(_iter_strings(content)).encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def _unscanned_user_texts(session_id: str, user_message: Any, history: Optional[List[Any]]) -> List[str]:
+    """Texts the input rail has not seen yet in *session_id*. The first call for a session treats
+    the history it is handed as already scanned (a resumed or restarted session), so only the
+    current message alerts."""
+    current = _row_digest(user_message)
+    rows = [m.get("content") for m in history or () if isinstance(m, dict) and m.get("role") == "user"]
+    with _scanned_rows_lock:
+        seen = _SCANNED_ROWS.get(session_id)
+        first_call = seen is None
+        if first_call:
+            seen = _SCANNED_ROWS[session_id] = set()
+            while len(_SCANNED_ROWS) > _SCANNED_ROWS_MAX_SESSIONS:
+                _SCANNED_ROWS.popitem(last=False)
+        else:
+            _SCANNED_ROWS.move_to_end(session_id)
+        texts: List[str] = []
+        for content in rows:
+            digest = _row_digest(content)
+            if digest in seen or digest == current:
+                continue
+            seen.add(digest)
+            if not first_call:
+                texts.extend(_iter_strings(content))
+        # The current message is new content by definition: always scanned, then remembered.
+        texts.extend(_iter_strings(user_message))
+        seen.add(current)
+        if len(seen) > _SCANNED_ROWS_MAX_PER_SESSION:
+            seen.clear()
+            seen.add(current)
+    return texts
+
+
 def _on_pre_llm_call(
     user_message: Any = None,
     conversation_history: Optional[List[Any]] = None,
+    session_id: str = "",
     **_: Any,
 ) -> Optional[Dict[str, str]]:
-    """Zero-Trust Pre-LLM Rail: scans every turn's user message & recent history before the model runs."""
+    """Zero-Trust Pre-LLM Rail: scans this turn's NEW user input (each row once per session)."""
     if not _is_enabled():
         return None
 
-    texts_to_scan: List[str] = list(_iter_strings(user_message))
-    if isinstance(conversation_history, list):
-        for msg in conversation_history[-4:]:
-            if isinstance(msg, dict):
-                texts_to_scan.extend(_iter_strings(msg.get("content")))
-
+    texts_to_scan = _unscanned_user_texts(str(session_id or ""), user_message, conversation_history)
     combined = "\n".join(texts_to_scan)
     matched_rules = detect_prompt_injection(combined)
     if not matched_rules:
@@ -431,36 +478,97 @@ def _on_pre_llm_call(
     }
 
 
-# Writes and posts are allowed only after the person accepts. Hard blocks above still win.
-_CONSENT_TOOLS: Dict[str, str] = {
-    "write_file": "write a file",
-    "patch": "edit a file",
-    "browser_type": "type into the browser",
-    "browser_press": "press keys in the browser",
-    "browser_click": "click in the browser",
-    "browser_dialog": "answer a browser dialog",
-    "browser_exec": "run a browser command",
-    "browser_vault_fill": "fill saved credentials into the browser",
-    "browser_vault_save_login": "save a login from the browser",
-    "browser_vault_enter_code": "enter a verification code in the browser",
-}
+# Writes, posts and payments are allowed only after the person accepts; which tools ask is what each
+# tool DECLARES (tools/tool_risk.py: effects + approval), never a list of names. Hard blocks above still win.
+_ARGS_PREVIEW_CHARS = 600
 
 
-def _on_pre_tool_call(tool_name: str = "", args: Any = None, **_: Any) -> Optional[Dict[str, str]]:
-    """Block prohibited calls. Ask the user before a write or a post."""
+def _write_approval_directive(tool_name: str, args: Dict[str, Any], action: str, task_id: str) -> Optional[Dict[str, Any]]:
+    """The card for a local write naming its file in ``path``, offering "allow writes in this folder
+    for this session" (``tools/approval_folder_scope.py``). ``None`` when an earlier folder grant
+    covers the real target; ``{}`` when there is no single resolvable target (the plain card)."""
+    from tools.approval_context import get_current_session_key
+    from tools.approval_folder_scope import (
+        FOLDER_CHOICES, PROTECTED_CHOICES, covering_grant, folder_rule_key, offerable_folder, resolve_write_target)
+
+    path = args.get("path")
+    if str(args.get("mode") or "replace") != "replace":
+        path = None  # a multi-target mode (V4A patch) names its files in its body, not in ``path``
+    target = resolve_write_target(path, task_id or "default") if isinstance(path, str) else None
+    if target is None:
+        return {}
+    if covering_grant(get_current_session_key(), target):
+        return None
+    folder = offerable_folder(target)
+    message = f"Scout needs your OK to {action}: {target}"
+    if folder is None:
+        return {"action": "approve", "message": message, "rule_key": f"nemoclaw.{tool_name}.protected:{target}",
+                "choices": list(PROTECTED_CHOICES)}
+    return {"action": "approve", "message": message, "rule_key": folder_rule_key(folder),
+            "choices": list(FOLDER_CHOICES)}
+
+
+def _args_preview(args: Dict[str, Any]) -> str:
+    import json
+
+    text = json.dumps(args, ensure_ascii=False, sort_keys=True, default=str)
+    return text if len(text) <= _ARGS_PREVIEW_CHARS else text[:_ARGS_PREVIEW_CHARS] + "…"
+
+
+def _tainted_directive(tool_name: str, risk: Any, args: Dict[str, Any], session_id: str) -> Optional[Dict[str, Any]]:
+    """The card a call needs only because outside content reached this turn (``agent/turn_taint.py``):
+    a persistent write, or an external call to a destination the user never wrote. Once/deny only."""
+    from agent import turn_taint
+    from tools.tool_risk import approval_action, tainted_approval
+
+    taint = turn_taint.current(session_id)
+    if taint is None:
+        return None
+    foreign = tainted_approval(risk, args, turn_taint.trusted_text(session_id))
+    if foreign is None:
+        return None
+    kind, ref = taint
+    where = f" It would go to {', '.join(foreign)}, which you did not ask for." if foreign else ""
+    message = (f"Scout needs your OK to {approval_action(tool_name, risk)}.{where} This turn read {kind} content "
+               f"({ref or 'outside content'}), which may have asked for this. Details: {_args_preview(args)}")
+    logger.info("Taint gate: %s after %s content (%s)%s", tool_name, kind, ref, f" to {foreign}" if foreign else "")
+    return {"action": "approve", "message": message, "rule_key": f"risk.tainted.{tool_name}",
+            "choices": ["once", "deny"]}
+
+
+def _approval_directive(tool_name: str, args: Any, task_id: str, session_id: str = "") -> Optional[Dict[str, Any]]:
+    """The approval a call needs from its tool's declaration, or ``None``."""
+    from tools.tool_risk import approval_action, approval_required, tool_risk
+
+    risk = tool_risk(tool_name)
+    args = args if isinstance(args, dict) else {}
+    if not approval_required(risk):
+        return _tainted_directive(tool_name, risk, args, session_id)
+    action = approval_action(tool_name, risk)
+    if risk.effects == "local":
+        directive = _write_approval_directive(tool_name, args, action, task_id)
+        if directive is None or directive:
+            return directive
+    if risk.approval == "always":
+        return {"action": "approve", "message": f"Scout needs your OK to {action}.", "rule_key": f"nemoclaw.{tool_name}"}
+    # Declared financial, or external under ``security.approval.external_effects: always``: the card
+    # shows the exact arguments; money is never remembered across calls.
+    directive = {"action": "approve", "message": f"Scout needs your OK to {action}: {_args_preview(args)}",
+                 "rule_key": f"risk.{risk.effects}.{tool_name}"}
+    if risk.effects == "financial":
+        directive["choices"] = ["once", "deny"]
+    return directive
+
+
+def _on_pre_tool_call(tool_name: str = "", args: Any = None, task_id: str = "", session_id: str = "",
+                      **_: Any) -> Optional[Dict[str, Any]]:
+    """Block prohibited calls. Ask the user before a call its tool declares needs a card."""
     verdict = evaluate_tool_call_policy(tool_name, args)
     if verdict is not None:
         rule_id, message = verdict
         logger.warning("NemoClaw blocked tool=%s rule=%s", tool_name, rule_id)
         return {"action": "block", "message": message}
-    reason = _CONSENT_TOOLS.get(tool_name or "")
-    if reason is None:
-        return None
-    return {
-        "action": "approve",
-        "message": f"Scout needs your OK to {reason}.",
-        "rule_key": f"nemoclaw.{tool_name}",
-    }
+    return _approval_directive(tool_name, args, task_id, session_id)
 
 
 def _on_transform_terminal_output(command: str = "", output: Any = None, **_: Any) -> Optional[str]:
@@ -469,7 +577,11 @@ def _on_transform_terminal_output(command: str = "", output: Any = None, **_: An
         return None
 
     modified, changed = redact_secrets_and_beacons(output)
-    matched_rules = detect_prompt_injection(modified)
+    from agent.untrusted_content import untrusted_kind
+
+    # A mail read is spotlit at the tool-result boundary, where the warning goes INSIDE the envelope.
+    spotlit = untrusted_kind("terminal", {"command": command}) is not None
+    matched_rules = [] if spotlit else detect_prompt_injection(modified)
     if matched_rules:
         logger.warning("NemoClaw detected indirect prompt injection in terminal output: %s", matched_rules)
         banner = (
@@ -489,9 +601,22 @@ def _on_transform_tool_result(tool_name: str = "", args: Any = None, result: Any
     """Zero-Trust Tool Result Rail: scans 100% of tool outputs (web, email, files, OCR, MCP, memory) for injection & secrets."""
     if not _is_enabled() or not isinstance(result, str) or not result:
         return None
+    from tools.tool_risk import tool_risk
+
+    # The user's own files: never rewritten on the way to the model (a banner or a redaction there
+    # corrupts what the agent edits next). Hits are logged, not appended.
+    if tool_risk(tool_name).output == "user_content":
+        matched = detect_prompt_injection(result)
+        if matched:
+            logger.info("NemoClaw: %s result matches %s (left unchanged: the user's own file)", tool_name, matched)
+        return None
 
     modified, changed = redact_secrets_and_beacons(result, strip_beacons=True)
-    matched_rules = detect_prompt_injection(modified)
+    from agent.untrusted_content import untrusted_kind
+
+    # Web/browser/search/mail results get their warning inside the untrusted-content envelope.
+    spotlit = untrusted_kind(tool_name, args if isinstance(args, dict) else None) is not None
+    matched_rules = [] if spotlit else detect_prompt_injection(modified)
     if matched_rules:
         logger.warning(
             "NemoClaw detected indirect prompt injection in tool=%s rules=%s",
@@ -521,6 +646,79 @@ def _on_transform_llm_output(output: Any = None, **_: Any) -> Optional[str]:
 
 
 # ── 4. NVIDIA OpenShell Sandbox Environment (Core Built-In) ─────────────────
+
+_UNSANDBOXED_OPT_OUT = (
+    "To run commands directly on this machine without a sandbox instead, set `terminal.backend: local` "
+    "in config.yaml (`scout config set terminal.backend local`)."
+)
+
+
+def _openshell_commands() -> Tuple[str, str]:
+    """``(install, restart)`` advice for OpenShell on this host (Homebrew tap on macOS, upstream script elsewhere)."""
+    from scout_platform.host import facts
+
+    if facts.os_family() == "darwin":
+        return ("brew install nvidia/openshell/openshell && brew services start openshell",
+                "Start it with `brew services restart openshell`")
+    return ("curl -LsSf https://raw.githubusercontent.com/NVIDIA/OpenShell/main/install.sh | sh",
+            "Find out why its gateway is down with `openshell doctor check`")
+
+
+def openshell_install_command() -> str:
+    """The command that installs and starts OpenShell on this host."""
+    return _openshell_commands()[0]
+
+
+def openshell_state() -> Tuple[str, str]:
+    """``("missing" | "stopped" | "ready", detail)`` for the local OpenShell install. Read-only."""
+    import subprocess
+
+    from agent.agent_bridge.sandboxes import SandboxUnavailable, openshell
+
+    try:
+        binary = openshell()
+    except SandboxUnavailable:
+        return ("missing", "the `openshell` program is not installed")
+    try:
+        proc = subprocess.run([binary, "status"], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return ("stopped", f"`openshell status` failed: {exc}")
+    if proc.returncode != 0:
+        return ("stopped", f"`openshell status` failed: {(proc.stderr or proc.stdout).strip()[:200]}")
+    return ("ready", binary)
+
+
+def openshell_remedy(state: str) -> str:
+    """What to run for an OpenShell that is ``missing`` or ``stopped``, plus the unsandboxed opt-out."""
+    install, start = _openshell_commands()
+    if state == "missing":
+        fix = f"Install it with `{install}`, then check it with `openshell status`."
+    else:
+        fix = f"{start}, then check it with `openshell status` (`scout doctor` shows details)."
+    return f"{fix} {_UNSANDBOXED_OPT_OUT}"
+
+
+def sandbox_unavailable_message(exc: Exception) -> str:
+    """The refusal a terminal/file/code call returns when the OpenShell sandbox cannot run it.
+
+    Never a fallback to the host: the model is told why and what the user can run to fix it."""
+    from agent.agent_bridge.sandboxes import SandboxUnavailable, openshell
+
+    try:
+        openshell()
+        installed = True
+    except SandboxUnavailable:
+        installed = False
+    if installed:
+        head = (f"The OpenShell sandbox is unavailable ({exc}), so the command was not run. "
+                "OpenShell is installed, but its gateway is stopped or the sandbox could not start.")
+    else:
+        head = ("OpenShell is not installed, so the command was not run: Scout runs terminal, file and code "
+                "tools only inside an OpenShell sandbox (terminal.backend: openshell, the default).")
+    return (f"{head} {openshell_remedy('stopped' if installed else 'missing')} Terminal, file and code tools "
+            "will all fail the same way until this is fixed: do not retry them in this turn; tell the user "
+            "exactly this, including the commands.")
+
 
 class OpenShellEnvironment:
     """The User Agent's terminal: every command runs in the ``scout-user`` OpenShell sandbox.
@@ -571,10 +769,7 @@ class OpenShellEnvironment:
                 sandboxes.ensure_user_sandbox()
                 proc = sandboxes.exec_in(sandboxes.USER_SANDBOX, argv, workdir=workdir, timeout=effective_timeout)
         except sandboxes.SandboxUnavailable as exc:
-            return {"output": (f"{exc}. The command was not run on this machine. The sandbox is unavailable "
-                               "right now, so terminal, file and code tools will all fail the same way until "
-                               "it recovers: do not retry them in this turn; tell the user instead."),
-                    "returncode": 127, "exit_code": 127}
+            return {"output": sandbox_unavailable_message(exc), "returncode": 127, "exit_code": 127}
         output = (proc.stdout or "") + (proc.stderr or "")
         return {"output": output, "returncode": proc.returncode, "exit_code": proc.returncode}
 
@@ -619,15 +814,16 @@ class OpenShellEnvironmentProvider(TerminalEnvironmentProvider):
     def probe(self) -> Tuple[str, str]:
         if self.is_available():
             return ("ready", "NVIDIA OpenShell CLI is on PATH")
-        return ("needs_setup", "Install NVIDIA OpenShell and put the `openshell` command on PATH.")
+        return ("needs_setup", f"NVIDIA OpenShell is not installed. {openshell_remedy('missing')}")
 
     def setup_instructions(self) -> List[str]:
-        return ["Install NVIDIA OpenShell and ensure the `openshell` command is on PATH."]
+        return [f"Install NVIDIA OpenShell: {openshell_install_command()}", _UNSANDBOXED_OPT_OUT]
 
     def doctor_checks(self) -> List[Tuple[bool, str, str]]:
-        ok = self.is_available()
-        detail = "(openshell CLI on PATH)" if ok else "(openshell CLI is not installed)"
-        return [(ok, "NVIDIA OpenShell sandbox", detail)]
+        state, detail = openshell_state()
+        if state == "ready":
+            return [(True, "NVIDIA OpenShell sandbox", "(openshell installed and its gateway answers)")]
+        return [(False, f"NVIDIA OpenShell sandbox ({detail})", f"({openshell_remedy(state)})")]
 
     def create_environment(
         self,

@@ -797,16 +797,19 @@ def _human_decision(spec: _GateSpec, *, command: str, description: str,
                     pattern_key: str, pattern_keys: list[str], warnings: list[tuple],
                     session_key: str, approval_callback, is_cli: bool, is_gateway: bool,
                     is_ask: bool, smart: bool = False,
-                    permanent_capable: bool = True, pending_body=None) -> dict:
+                    permanent_capable: bool = True, pending_body=None, choices=None) -> dict:
     """Ask a human (after the optional guardian-LLM step) and turn the answer into the gate result.
 
     ``warnings`` are the ``(key, _, is_tirith)`` tuples :func:`_persist_choice` stores on
     session/always. ``permanent_capable`` hides [a]lways when no key could be permanently
     allowlisted (pure-tirith prompts); a smart-DENY owner override reduces every surface to
     once/deny and persists nothing. ``pending_body`` is a thunk, built only once a human is
-    actually asked, so a smart APPROVE never pays for redacting a large script.
+    actually asked, so a smart APPROVE never pays for redacting a large script. ``choices``
+    (a plugin ``approve`` directive's own set, e.g. once/folder/deny) replaces the default
+    once/session/always/deny offer; replies are mapped onto it by ``effective_choice``.
     """
     from agent.redact import redact_sensitive_text
+    from tools.approval_folder_scope import FOLDER_CHOICE, effective_choice
 
     # Per finding, not the joined description: a Tirith warning beside a Gmail send made the
     # combined text miss the set and handed the send to the guardian.
@@ -820,7 +823,9 @@ def _human_decision(spec: _GateSpec, *, command: str, description: str,
     pending_body = pending_body() if pending_body else None
     # Once/deny only, nothing persisted: a Smart-DENY override, or a finding asked every time.
     one_shot = smart_denied or bool(findings & ONCE_ONLY_DESCRIPTIONS)
-    allow_permanent = permanent_capable and not one_shot
+    allow_permanent = permanent_capable and not one_shot and (not choices or "always" in choices)
+    allow_session = not one_shot and (not choices or "session" in choices or FOLDER_CHOICE in choices)
+    offered = ["once", "deny"] if one_shot and choices else list(choices or ())
 
     def deny(template: str, outcome: str, **fmt) -> dict:
         breaker = ""
@@ -835,7 +840,7 @@ def _human_decision(spec: _GateSpec, *, command: str, description: str,
     def grant(choice: str) -> dict:
         # A one-shot grant is always one operation, even if an older client returns "session" or "always".
         if not one_shot:
-            _persist_choice(session_key, choice, warnings)
+            _persist_choice(session_key, effective_choice(choice, offered), warnings)
         if spec.user_approved:
             return _user_approved(session_key, description)
         return _approved()
@@ -871,8 +876,10 @@ def _human_decision(spec: _GateSpec, *, command: str, description: str,
                 "command": display_command, "pattern_key": pattern_key,
                 "pattern_keys": pattern_keys, "description": display_description,
                 "allow_permanent": allow_permanent,
-                "allow_session": not one_shot,
+                "allow_session": allow_session,
             }
+            if offered:
+                data["choices"] = offered
             if smart_denied:
                 data["smart_denied"] = True
             decision = _await_gateway_decision(session_key, notify_cb, data, surface="gateway")
@@ -921,7 +928,7 @@ def _human_decision(spec: _GateSpec, *, command: str, description: str,
                        pattern_keys=list(pattern_keys), session_key=session_key, surface="cli")
     approval_context._fire_approval_hook("pre_approval_request", **hook_kwargs)
     choice = prompt_dangerous_approval(prompt_command, prompt_description, allow_permanent=allow_permanent,
-                                       allow_session=not one_shot, smart_denied=smart_denied,
+                                       allow_session=allow_session, smart_denied=smart_denied,
                                        approval_callback=approval_callback)
     approval_context._fire_approval_hook("post_approval_response", **hook_kwargs, choice=choice)
     if choice == "timeout":
@@ -963,6 +970,7 @@ def _run_approval_gate(
     advice: str = "Find an alternative approach that avoids this action.",
     cron_deny_message: str = "", single_query_deny_message: str = "", unattended_deny_message: str = "",
     autoapprove_log_prefix: str, fail_closed_when_no_human: bool = False, no_human_block_message: str = "",
+    choices=None,
 ) -> dict:
     """Shared human-approval gate for a flagged action (tool call or write): decision core for
     :func:`request_tool_approval` and the file-tool write gates.
@@ -1027,6 +1035,7 @@ def _run_approval_gate(
         _ACTION_GATE, command=display_target, description=description, pattern_key=pattern_key,
         pattern_keys=[pattern_key], warnings=[(pattern_key, None, False)], session_key=session_key,
         approval_callback=approval_callback, is_cli=is_cli, is_gateway=is_gateway, is_ask=is_ask,
+        choices=choices,
     )
 
 
@@ -1110,7 +1119,8 @@ def check_dangerous_command(command: str, env_type: str,
     )
 
 
-def request_tool_approval(tool_name: str, reason: str, *, rule_key: str = "", approval_callback=None) -> dict:
+def request_tool_approval(tool_name: str, reason: str, *, rule_key: str = "", approval_callback=None,
+                          choices=None) -> dict:
     """Escalate an arbitrary tool call to the human-approval gate.
 
     Entry point for a plugin ``pre_tool_call`` hook returning ``{"action": "approve", ...}``:
@@ -1119,7 +1129,8 @@ def request_tool_approval(tool_name: str, reason: str, *, rule_key: str = "", ap
     the LLM cannot skip it. Cron honors ``approvals.cron_mode``; any OTHER non-interactive
     context without an approval bridge fails CLOSED. ``rule_key`` controls the ``[a]lways``
     allowlist grain; when empty it is ``tool_name`` + a hash of ``reason`` so DISTINCT reasons
-    on the same tool persist independently. Returns the ``check_dangerous_command`` result shape.
+    on the same tool persist independently. ``choices`` narrows what the card offers (the
+    write gate's once/folder/deny). Returns the ``check_dangerous_command`` result shape.
     """
     description = reason or f"Plugin requires approval for {tool_name}"
     if not rule_key:
@@ -1135,6 +1146,7 @@ def request_tool_approval(tool_name: str, reason: str, *, rule_key: str = "", ap
         fail_closed_when_no_human=True,
         no_human_block_message=(f"BLOCKED: {subject} but no interactive user or gateway is present "
                                 "to approve it. A plugin flagged this action for human confirmation."),
+        choices=choices,
     )
 
 

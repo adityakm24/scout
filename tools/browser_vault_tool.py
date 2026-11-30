@@ -721,6 +721,7 @@ def _handle_vault_fill(args: Dict[str, Any], **kwargs) -> str:
 
 
 from tools.registry import no_cache_check_fn, registry  # noqa: E402
+from tools.tool_risk import untrusted  # noqa: E402
 
 _check_vault_available = no_cache_check_fn(_check_vault_available)
 
@@ -731,6 +732,7 @@ registry.register(
     handler=_handle_vault_list,
     check_fn=_check_vault_available,
     emoji="🔐",
+    risk=untrusted("browser"),
 )
 
 registry.register(
@@ -740,6 +742,7 @@ registry.register(
     handler=_handle_vault_unlock,
     check_fn=_check_vault_available,
     emoji="🔐",
+    risk=untrusted("browser", effects="local"),
 )
 
 registry.register(
@@ -749,6 +752,7 @@ registry.register(
     handler=_handle_vault_save_login,
     check_fn=_check_vault_available,
     emoji="🔐",
+    risk=untrusted("browser", effects="local", approval="always", action="save a login from the browser"),
 )
 
 registry.register(
@@ -758,6 +762,7 @@ registry.register(
     handler=_handle_vault_enter_code,
     check_fn=_check_vault_available,
     emoji="🔐",
+    risk=untrusted("browser", effects="external", approval="always", action="enter a verification code in the browser"),
 )
 
 registry.register(
@@ -767,4 +772,5 @@ registry.register(
     handler=_handle_vault_fill,
     check_fn=_check_vault_available,
     emoji="🔐",
+    risk=untrusted("browser", effects="external", approval="always", action="fill saved credentials into the browser"),
 )

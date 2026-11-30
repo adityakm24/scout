@@ -62,18 +62,20 @@ class TestHostHeaderValidator:
         assert not _is_accepted_host("evil.test", "127.0.0.1", trusted)
 
     def test_this_machines_tailnet_name_is_accepted_and_no_other(self, monkeypatch):
-        """Tailscale serve presents the tailnet name; a lookalike name is still a rebinding host."""
+        """Tailscale serve presents the tailnet name, and only to the phone listener; a lookalike
+        name is still a rebinding host."""
         from scout_backend.web_server import _host_is_accepted
 
         monkeypatch.setattr("scout_backend.web_server._tailnet_hostname", lambda: "mac.tail1.ts.net")
 
-        assert _host_is_accepted("mac.tail1.ts.net", "127.0.0.1")
-        assert _host_is_accepted("mac.tail1.ts.net:443", "127.0.0.1")
-        assert not _host_is_accepted("evil.ts.net", "127.0.0.1")
-        assert not _host_is_accepted("mac.tail1.ts.net.evil.test", "127.0.0.1")
+        assert _host_is_accepted("mac.tail1.ts.net", "127.0.0.1", phone_listener=True)
+        assert _host_is_accepted("mac.tail1.ts.net:443", "127.0.0.1", phone_listener=True)
+        assert not _host_is_accepted("mac.tail1.ts.net", "127.0.0.1")
+        assert not _host_is_accepted("evil.ts.net", "127.0.0.1", phone_listener=True)
+        assert not _host_is_accepted("mac.tail1.ts.net.evil.test", "127.0.0.1", phone_listener=True)
 
         monkeypatch.setattr("scout_backend.web_server._tailnet_hostname", lambda: "")
-        assert not _host_is_accepted("mac.tail1.ts.net", "127.0.0.1")
+        assert not _host_is_accepted("mac.tail1.ts.net", "127.0.0.1", phone_listener=True)
 
     def test_malformed_host_authorities_fail_closed(self):
         """Ports, IPv6 brackets, and authority syntax must be unambiguous."""
@@ -151,3 +153,23 @@ class TestHostHeaderMiddleware:
         assert resp.status_code != 400
 
 
+
+
+def test_cors_admits_only_exact_trusted_origins():
+    """Any other local page must not read responses (``/`` carries the session token): an arbitrary
+    localhost port gets no CORS grant, the desktop renderer's dev server does."""
+    from fastapi.testclient import TestClient
+    from scout_backend.web_server import app
+
+    client = TestClient(app)
+
+    def grant(origin):
+        preflight = client.options("/api/status", headers={
+            "Origin": origin, "Access-Control-Request-Method": "GET"})
+        simple = client.get("/api/status", headers={"Origin": origin})
+        return (preflight.headers.get("access-control-allow-origin"),
+                simple.headers.get("access-control-allow-origin"))
+
+    for origin in ("http://localhost:8080", "http://127.0.0.1:3000", "http://localhost", "null"):
+        assert grant(origin) == (None, None), origin
+    assert grant("http://127.0.0.1:5174") == ("http://127.0.0.1:5174", "http://127.0.0.1:5174")

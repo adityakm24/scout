@@ -14,6 +14,7 @@ import time
 from typing import Any, Dict, Optional
 
 from tools.registry import registry
+from tools.tool_risk import untrusted
 
 _ACTIONS = ("screenshot", "navigate", "back", "forward", "reload", "new_tab", "switch_tab", "close_tab", "click",
             "double_click", "right_click", "move", "drag", "scroll", "type", "key", "wait")
@@ -175,7 +176,7 @@ def browser_computer(args: Dict[str, Any], task_id: Optional[str] = None) -> Any
         return _fail(error)
     try:
         target = _tab_action(action, args, task_id)
-        with BrowserScreen() as screen:
+        with BrowserScreen(agent=True) as screen:
             if target is None:
                 target = _act(screen, action, args)
             time.sleep(0.4)  # let the page react before the screenshot
@@ -224,4 +225,5 @@ registry.register(
     handler=lambda args, **kw: browser_computer(args, task_id=kw.get("task_id")),
     check_fn=_check,
     emoji="🖱️",
+    risk=untrusted("browser", effects="external"),
 )

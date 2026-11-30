@@ -871,8 +871,10 @@ SKILL_MANAGE_SCHEMA = {
 
 # --- Registry ---
 from tools.registry import registry, tool_error
+from tools.tool_risk import ToolRisk
 
 registry.register(
     name="skill_manage", toolset="skills", schema=SKILL_MANAGE_SCHEMA, emoji="📝",
+    risk=ToolRisk(effects="persistent", action="change a skill"),
     handler=lambda args, **kw: _skill_manage_from(
         args, task_id=kw.get("task_id"), session_id=kw.get("session_id")))

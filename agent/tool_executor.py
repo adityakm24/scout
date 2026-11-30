@@ -1157,7 +1157,11 @@ def _commit_tool_result(
     # Multimodal dicts become an OpenAI-style content list; text-only servers get a
     # string-safe fallback so a rejected image result never poisons history.
     _tool_content = agent._tool_result_content_for_active_model(function_name, persisted_result)
-    tool_message = make_tool_result_message(function_name, _tool_content, tool_call_id, effect_disposition=effect_disposition)
+    tool_message = make_tool_result_message(function_name, _tool_content, tool_call_id,
+                                            effect_disposition=effect_disposition, args=function_args,
+                                            session_id=getattr(agent, "session_id", "") or "")
+    if not blocked:
+        _mark_turn_taint(agent, function_name, function_args, tool_message.get("content"))
     # Prepare presentation data before the append. The emitting completion callback
     # stays below the durability fence; raw tool/model content remains unchanged.
     prepare_metadata = getattr(agent, "tool_result_metadata_callback", None)
@@ -1183,6 +1187,23 @@ def _commit_tool_result(
     if isinstance(function_result, str) and len(function_result) >= _LARGE_TOOL_RESULT_TRIM_CHARS:
         agent._trim_after_tool_batch = True
     return persisted_result, function_result, tool_message.get("_tool_output_risk")
+
+
+def _mark_turn_taint(agent, function_name: str, function_args: dict, content) -> None:
+    """Outside content just entered the turn (a tool declaring untrusted output, or recalled
+    untrusted memory): the approval gate treats the rest of the turn as tainted (agent/turn_taint.py)."""
+    from agent import turn_taint
+    from agent.memory_provenance import UNTRUSTED_FENCE_OPEN
+
+    kind = turn_taint.taint_kind(function_name, function_args)
+    if kind is None and UNTRUSTED_FENCE_OPEN in str(content or ""):
+        kind, function_name = "web", "recalled untrusted memory"
+    if kind is not None:
+        args = function_args if isinstance(function_args, dict) else {}
+        urls = args.get("urls") if isinstance(args.get("urls"), list) else []
+        ref = (args.get("url") or args.get("start_url") or (urls[0] if urls else "")
+               or str(args.get("command") or "")[:80] or function_name)
+        turn_taint.mark(getattr(agent, "session_id", ""), kind, str(ref))
 
 
 def _persist_multimodal_text_parts(result: dict, tool_name: str, tool_call_id: str, env, budget: BudgetConfig) -> dict:

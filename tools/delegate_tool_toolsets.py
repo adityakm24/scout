@@ -17,6 +17,7 @@ DELEGATE_BLOCKED_TOOLS = frozenset(
         "clarify",  # no user interaction
         "memory",  # no writes to shared MEMORY.md
         "cronjob_manage",  # no scheduling more work in the parent's name
+        "schedule_order",  # no spending the user's money later in the parent's name
     ]
 )
 DEFAULT_TOOLSETS = ["terminal", "file", "web"]
@@ -52,26 +53,32 @@ def _expand_parent_toolsets(parent_toolsets: set) -> set:
         )
     return expanded
 
-def _strip_blocked_tools(toolsets: List[str]) -> List[str]:
-    """Remove toolsets whose tools are ALL blocked (derived from DELEGATE_BLOCKED_TOOLS so the two can't drift) plus
-    composite toolsets children must never get (``delegation``, ``kanban``)."""
-    blocked_toolset_names = {"delegation", "kanban"} | {
+def _toolsets_holding(blocked_names: frozenset | set) -> set:
+    """Every toolset that directly lists a blocked tool, whatever else it lists (``cronjob`` also holds the
+    commute tools): a toolset is the unit ``disabled_toolsets`` subtracts, so denying a tool by name means
+    denying each toolset that carries it. Platform bundles and postures are skipped: disabling one removes
+    only its non-core delta (``model_tools._apply_toolset_selection``), and the blocked names they re-list are
+    removed through those names' own toolsets."""
+    return {
         name
-        for name in TOOLSETS
-        if (resolved_tools := resolve_toolset(name, include_registry=False))
-        and all(tool in DELEGATE_BLOCKED_TOOLS for tool in resolved_tools)
+        for name, defn in TOOLSETS.items()
+        if not name.startswith("scout-") and not defn.get("posture")
+        and blocked_names.intersection(defn.get("tools", ()))
     }
+
+def _strip_blocked_tools(toolsets: List[str]) -> List[str]:
+    """Remove toolsets that carry a blocked tool (derived from DELEGATE_BLOCKED_TOOLS so the two can't drift) plus
+    composite toolsets children must never get (``delegation``, ``kanban``)."""
+    blocked_toolset_names = {"delegation", "kanban"} | _toolsets_holding(DELEGATE_BLOCKED_TOOLS)
     return [t for t in toolsets if t not in blocked_toolset_names]
 
 def _blocked_toolsets_for_role(role: str) -> List[str]:
-    """One-tool deny toolsets for the role; passed as ``disabled_toolsets`` so
-    blocked names inside mixed bundles are subtracted AFTER composite expansion."""
+    """Deny toolsets for the role; passed as ``disabled_toolsets`` so blocked names inside mixed bundles
+    (scout-cli) are subtracted AFTER composite expansion."""
     blocked_names = set(DELEGATE_BLOCKED_TOOLS)
     if role == "orchestrator":
         blocked_names.discard("delegate_task")
-    return sorted(
-        name for name, defn in TOOLSETS.items() if defn.get("tools") and set(defn.get("tools", ())).issubset(blocked_names)
-    )
+    return sorted(_toolsets_holding(blocked_names))
 
 def _resolve_child_toolsets(
     parent_agent, toolsets: Optional[List[str]], effective_role: str

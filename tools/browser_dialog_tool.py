@@ -12,6 +12,7 @@ from typing import Any, Dict, Optional
 
 from tools.browser_supervisor import SUPERVISOR_REGISTRY
 from tools.registry import registry
+from tools.tool_risk import untrusted
 
 BROWSER_DIALOG_SCHEMA: Dict[str, Any] = {
     "name": "browser_dialog",
@@ -106,4 +107,5 @@ registry.register(
                                               dialog_id=args.get("dialog_id"), task_id=kw.get("task_id")),
     check_fn=_browser_dialog_check,
     emoji="💬",
+    risk=untrusted("browser", effects="external", approval="always", action="answer a browser dialog"),
 )

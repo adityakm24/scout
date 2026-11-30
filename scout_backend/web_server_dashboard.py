@@ -94,6 +94,21 @@ _HEADLESS_MSG = (
 )
 
 
+def _may_serve_session_token(gated: bool, request: Request) -> bool:
+    """True when this page may carry the master session token.
+
+    Only for an ungated backend, on the desktop's listener, to a client that asked for a loopback
+    Host. Anything that came over the tailnet arrives on the phone listener (web_server_phone.py),
+    and a page for any other Host could be read by whoever that name reaches.
+    """
+    from scout_backend.web_server import _LOOPBACK_HOST_VALUES, _host_header_hostname
+    from scout_backend.web_server_phone import is_phone_listener
+
+    if gated or is_phone_listener(request.scope):
+        return False
+    return _host_header_hostname(request.headers.get("host", "")) in _LOOPBACK_HOST_VALUES
+
+
 def mount_spa(application: FastAPI):
     """Mount the built SPA; unmatched paths fall back to index.html for client-side routing.
 
@@ -114,18 +129,20 @@ def mount_spa(application: FastAPI):
     if os.environ.get("SCOUT_SERVE_HEADLESS") == "1":
 
         @application.get("/{full_path:path}")
-        async def no_frontend(full_path: str):
+        async def no_frontend(full_path: str, request: Request):
             # Desktop token handshake: the Electron shell boots by fetching `/` and reading
             # ``window.__SCOUT_SESSION_TOKEN__`` for /api/ws auth. When headless 404'd every
             # path, a renderer whose spawn token no longer matched (e.g. after `scout update`)
             # white-screened. Serve a token-only page at the exact root, but ONLY when the auth
             # gate is off: on a gated serve the token must never be readable without auth.
-            # See #94227, #95575.
+            # See #94227, #95575. Never to the tailnet or a non-loopback Host either.
             gated = bool(getattr(application.state, "auth_required", False))
             if full_path == "" and not gated:
+                token_js = (f"window.__SCOUT_SESSION_TOKEN__={json.dumps(_server()._SESSION_TOKEN)};"
+                            if _may_serve_session_token(gated, request) else "")
                 return HTMLResponse(
                     "<!doctype html><html><head><script>"
-                    f"window.__SCOUT_SESSION_TOKEN__={json.dumps(_server()._SESSION_TOKEN)};"
+                    f"{token_js}"
                     "window.__SCOUT_AUTH_REQUIRED__=false;"
                     f"</script></head><body>{_HEADLESS_MSG}</body></html>",
                     headers=_NO_STORE,
@@ -141,7 +158,7 @@ def mount_spa(application: FastAPI):
     # index.html is unreadable; the asset mounts use check_dir=False and 404 on missing files), so mounting
     # them unconditionally makes the dashboard recover the moment a build appears on disk — no restart
     # needed.
-    def _serve_index(prefix: str = ""):
+    def _serve_index(request: Request, prefix: str = ""):
         """index.html with the session token + base-path injected.
 
         When the OAuth auth gate is active (``app.state.auth_required``), the legacy
@@ -155,7 +172,8 @@ def mount_spa(application: FastAPI):
             # Partial build / wiped dist / permissions: same JSON 404 as a fully-missing dist.
             return JSONResponse({"error": "Frontend not built. Run: cd web && npm run build"}, status_code=404)
         gated = bool(getattr(app.state, "auth_required", False))
-        token_js = "" if gated else f'window.__SCOUT_SESSION_TOKEN__="{_server()._SESSION_TOKEN}";'
+        token_js = (f'window.__SCOUT_SESSION_TOKEN__="{_server()._SESSION_TOKEN}";'
+                    if _may_serve_session_token(gated, request) else "")
         # Launcher-preselected profile (``--open-profile``): the SPA's fallback scope when the URL
         # omits ``?profile=`` (#73085). ``</`` escaped so a hostile name cannot close the script tag.
         initial_profile_js = json.dumps(str(getattr(application.state, "initial_profile", "") or "")).replace("</", "<\\/")
@@ -216,7 +234,7 @@ def mount_spa(application: FastAPI):
     )
 
     @application.get("/app/{full_path:path}")
-    async def serve_app(full_path: str):
+    async def serve_app(full_path: str, request: Request):
         index = APP_DIST / "index.html"
         file_path = APP_DIST / full_path
         # index.html is rewritten below with the live session token; other files stay as-is.
@@ -235,11 +253,12 @@ def mount_spa(application: FastAPI):
         except OSError:
             return JSONResponse({"detail": "The Scout app is not built; run npm run build in apps/desktop."},
                                 status_code=404)
-        # Same live token the dashboard injects at `/`: the phone keeps a pairing
-        # token in native storage, and a backend restart otherwise 403s /api/ws
-        # while public /api/status still looks healthy.
+        # The phone reaches /app/ over the tailnet and never gets the master token here: it
+        # authenticates with its own paired-device token (phone_devices.py), which outlives a
+        # backend restart. A local browser on the desktop's listener still gets the live one.
         gated = bool(getattr(application.state, "auth_required", False))
-        token_js = "" if gated else f"window.__SCOUT_SESSION_TOKEN__={json.dumps(_server()._SESSION_TOKEN)};"
+        token_js = (f"window.__SCOUT_SESSION_TOKEN__={json.dumps(_server()._SESSION_TOKEN)};"
+                    if _may_serve_session_token(gated, request) else "")
         if token_js:
             snippet = f"<script>{token_js}</script>"
             html = html.replace("</head>", f"{snippet}</head>", 1) if "</head>" in html else snippet + html
@@ -261,7 +280,7 @@ def mount_spa(application: FastAPI):
             and file_path.is_file()
         ):
             return FileResponse(file_path)
-        return _serve_index(prefix)
+        return _serve_index(request, prefix)
 
 
 # ---------------------------------------------------------------------------

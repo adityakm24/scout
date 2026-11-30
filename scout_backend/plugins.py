@@ -447,9 +447,11 @@ class PluginContext:
     def register_tool(
         self, name: str, toolset: str, schema: dict, handler: Callable,
         check_fn: Callable | None = None, requires_env: list | None = None, is_async: bool = False,
-        description: str = "", emoji: str = "", override: bool = False,
+        description: str = "", emoji: str = "", override: bool = False, risk: Any = None,
     ) -> Optional[PluginRegistration]:
-        """Register a tool in the global registry and track it as plugin-provided. ``override=True``
+        """Register a tool in the global registry and track it as plugin-provided. ``risk`` declares
+        its output trust and effects (``tools.tool_risk.ToolRisk`` or the same keys as a dict);
+        undeclared plugin tools count as external-effect, trusted-output. ``override=True``
         replaces a same-named built-in (without it a name claimed by another toolset is rejected) and
         needs operator opt-in via ``plugins.entries.<plugin_id>.allow_tool_override: true`` — otherwise
         any enabled plugin could silently replace a privileged built-in like ``write_file``.
@@ -474,7 +476,7 @@ class PluginContext:
         registry.register(
             name=name, toolset=toolset, schema=schema, handler=handler, check_fn=check_fn,
             requires_env=requires_env, is_async=is_async, description=description, emoji=emoji,
-            override=override, scope=scope,
+            override=override, scope=scope, risk=risk,
         )
         registered = registry.snapshot_registration(name, scope=scope)
         handle = None
@@ -1957,6 +1959,20 @@ class _PreToolCallDirective:
     message: Optional[str] = None
     rule_key: Optional[str] = None
     modified_args: Optional[Dict[str, Any]] = None
+    choices: Optional[Tuple[str, ...]] = None
+
+
+# What an ``approve`` directive may offer on the card; "once" and "deny" are always kept.
+_APPROVE_DIRECTIVE_CHOICES = ("once", "session", "always", "folder", "deny")
+
+
+def _directive_choices(raw: Any) -> Optional[Tuple[str, ...]]:
+    """An approve directive's ``choices`` restricted to known replies, with once/deny always kept;
+    ``None`` (the gate's default offer) when absent or unusable."""
+    if not isinstance(raw, (list, tuple)):
+        return None
+    picked = [c for c in _APPROVE_DIRECTIVE_CHOICES if c in raw and c not in ("once", "deny")]
+    return ("once", *picked, "deny")
 
 
 def set_thread_tool_whitelist(
@@ -1978,7 +1994,8 @@ def _get_pre_tool_call_directive_details(
 ) -> _PreToolCallDirective:
     """Check ``pre_tool_call`` hooks for ``{"action": "block", "message"}`` (veto; message becomes
     the tool result) or ``{"action": "approve", "message", "rule_key"?}`` (escalate ANY tool to the
-    human-approval gate; ``rule_key`` picks the ``[a]lways`` allowlist grain). Precedence is
+    human-approval gate; ``rule_key`` picks the ``[a]lways`` allowlist grain; ``choices`` narrows
+    the card, e.g. once/folder/deny for file writes). Precedence is
     ``block`` > ``approve`` > none, not registration order: any plugin's valid veto wins over an
     earlier plugin's request for human confirmation (#87420); among approves the first valid one
     wins. Irrelevant returns are ignored."""
@@ -1993,7 +2010,7 @@ def _get_pre_tool_call_directive_details(
         api_request_id=api_request_id, middleware_trace=list(middleware_trace or []),
     )
     modified_args: Optional[Dict[str, Any]] = None
-    first_approve: Optional[Tuple[Optional[str], Optional[str]]] = None  # (message, rule_key)
+    first_approve: Optional[Tuple[Optional[str], Optional[str], Optional[Tuple[str, ...]]]] = None
     for result in hook_results:
         if not isinstance(result, dict):
             continue
@@ -2019,10 +2036,11 @@ def _get_pre_tool_call_directive_details(
         # approve is held back until the whole list has been scanned for a veto.
         if first_approve is None:
             rule_key = result.get("rule_key")
-            first_approve = (message, (rule_key.strip() or None) if isinstance(rule_key, str) else None)
+            first_approve = (message, (rule_key.strip() or None) if isinstance(rule_key, str) else None,
+                             _directive_choices(result.get("choices")))
     if first_approve is not None:
         return _PreToolCallDirective(action="approve", message=first_approve[0], rule_key=first_approve[1],
-                                     modified_args=modified_args)
+                                     modified_args=modified_args, choices=first_approve[2])
     return _PreToolCallDirective(modified_args=modified_args)
 
 
@@ -2069,7 +2087,8 @@ def _resolve_block_from_details(
             approval_tokens = set_current_observability_context(
                 turn_id=turn_id, tool_call_id=tool_call_id, session_id=session_id)
         try:
-            result = request_tool_approval(tool_name, details.message or "", rule_key=details.rule_key or tool_name)
+            result = request_tool_approval(tool_name, details.message or "", rule_key=details.rule_key or tool_name,
+                                           choices=details.choices)
         finally:
             if approval_tokens is not None:
                 with suppress(Exception):

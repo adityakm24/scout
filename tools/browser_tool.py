@@ -973,8 +973,8 @@ def _blocked_private_page(effective_task_id: str, why: str) -> Optional[str]:
 def _browse_scope_page_error(effective_task_id: str) -> Optional[str]:
     """A browse task's current page must stay on its allowed domains: a click, a script or a
     redirect that left them is refused and the page cleared, and an unreadable URL is refused."""
-    from agent.agent_bridge.scope import navigation_error, scope_for
-    if scope_for(effective_task_id) is None:
+    from agent.agent_bridge.scope import in_browse_task, navigation_error, scope_for
+    if scope_for(effective_task_id) is None and not in_browse_task():
         return None
     result = _session._run_browser_command(effective_task_id, "eval", ["window.location.href"], timeout=5, _engine_override="auto")
     current = str(result.get("data", {}).get("result", "")).strip().strip('"').strip("'") if result.get("success") else ""
@@ -1328,6 +1328,7 @@ def browser_vision(question: str, annotate: bool = False, task_id: Optional[str]
 # Registry
 # ---------------------------------------------------------------------------
 from tools.registry import registry, tool_error
+from tools.tool_risk import untrusted
 from tools.browser_extension_router import extension_controller_available, routed_browser_handler
 
 _BROWSER_SCHEMA_MAP = {s["name"]: s for s in BROWSER_TOOL_SCHEMAS}
@@ -1367,6 +1368,20 @@ _BROWSER_TOOL_TABLE = (
 )
 
 
+# Page interactions act on a website and ask first; everything else in the table only reads it.
+_BROWSER_INTERACTION_ACTIONS = {
+    "browser_click": "click in the browser", "browser_type": "type into the browser",
+    "browser_press": "press keys in the browser",
+}
+
+
+def _browser_risk(name: str):
+    action = _BROWSER_INTERACTION_ACTIONS.get(name)
+    if action is None:
+        return untrusted("browser")
+    return untrusted("browser", effects="external", approval="always", action=action)
+
+
 def _routed_check_fn(name: str):
     """Per-action availability gate (a named function, as the registry expects)."""
     def check() -> bool:
@@ -1389,4 +1404,4 @@ for _name, _emoji, _check_fn, _defaults, *_extra in _BROWSER_TOOL_TABLE:
         _check_fn = globals()[f"check_{_name}_requirements"] = _routed_check_fn(_name)
     registry.register(name=_name, toolset="browser", schema=_BROWSER_SCHEMA_MAP[_name],
                       handler=_routed_handler(_name, _fallback_call(_name, _defaults, *_extra)),
-                      check_fn=_check_fn, emoji=_emoji)
+                      check_fn=_check_fn, emoji=_emoji, risk=_browser_risk(_name))

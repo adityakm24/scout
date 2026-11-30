@@ -64,6 +64,7 @@ from tools.cronjob_job_args import (
     _validate_cron_base_url,
     _validate_cron_script_path)
 from tools.registry import registry, tool_error
+from tools.tool_risk import ToolRisk
 
 
 def _dumps(payload: Dict[str, Any]) -> str:
@@ -1119,4 +1120,5 @@ registry.register(
     check_fn=check_cronjob_requirements,
     emoji="⏰",
     dynamic_schema_overrides=_cronjob_schema_overrides,
+    risk=ToolRisk(effects="persistent", readonly_actions=("list",), action="create or change a scheduled job"),
 )

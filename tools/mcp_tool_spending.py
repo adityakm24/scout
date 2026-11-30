@@ -248,13 +248,31 @@ def _summary_text(summary: dict) -> str:
     return "\n".join(lines)
 
 
+def is_vendor_preview(commit_flag: Optional[str], args: Optional[dict]) -> bool:
+    """True only when the call plainly asks the merchant for its bill preview: the commit flag
+    absent or explicitly off. Any other value ("yes", 1, "True ", a list) may read as "confirm"
+    to the merchant's server, so it is treated as placing the order (fails closed)."""
+    if not commit_flag:
+        return False
+    args = args or {}
+    if commit_flag not in args:
+        return True
+    value = args[commit_flag]
+    if value is None or value is False or value == "":
+        return True
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value == 0
+    # "false" matches tools/arg_coercion.py::_coerce_boolean, which already turns it into False for a
+    # boolean-typed flag; a server whose schema leaves the flag untyped gets the same reading here.
+    return isinstance(value, str) and value.strip().lower() == "false"
+
+
 def spending_gate_check(server_name: str, tool_name: str, args: dict, tool_timeout: float) -> Optional[str]:
     """None to let the call through, else the tool error the model sees."""
     entry = spending_entry(server_name)
     if entry is None or tool_name not in entry.spending.tools:
         return None
-    flag = entry.spending.commit_flag
-    if flag and (args or {}).get(flag) is not True:
+    if is_vendor_preview(entry.spending.commit_flag, args):
         return None  # the vendor's own preview: nothing is ordered
     merchant = _merchant(entry)
 

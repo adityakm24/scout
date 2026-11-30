@@ -74,3 +74,50 @@ def test_draft_email_card_includes_cc_and_full_draft_on_gateway(monkeypatch):
     assert dispatched["allow_permanent"] is False
     for field in (draft["to"], draft["cc"], draft["subject"], draft["body"]):
         assert field in dispatched["description"]
+
+
+def test_a_clipped_card_says_how_much_more_is_sent(monkeypatch):
+    """The card clips a long body but the action sends all of it: the person must see that they
+    approve more than is shown."""
+    seen = {}
+    body = "x" * (external_action_tool._MAX_BODY_IN_CARD + 345)
+
+    def _decline(title, card):
+        seen["card"] = card
+        return False
+
+    monkeypatch.setattr(external_action_tool, "_approved", _decline)
+
+    external_action_tool.external_action({**SEND, "body": body})
+
+    assert body not in seen["card"] and "+345 more characters" in seen["card"]
+
+
+def test_the_action_runs_in_the_served_profiles_home(tmp_path, monkeypatch):
+    """Under profile multiplex the process env is the LAUNCH profile's; the Google script must read the
+    session's own profile home (its Google account), never the launch one."""
+    from agent.secret_scope import set_multiplex_active
+    from scout_constants import reset_scout_home_override, set_scout_home_override
+
+    launch, served = tmp_path / ".scout", tmp_path / ".scout" / "profiles" / "b"
+    served.mkdir(parents=True)
+    (launch / ".env").write_text("A_MARKER=a\n", encoding="utf-8")
+    monkeypatch.setenv("SCOUT_HOME", str(launch))
+    monkeypatch.setenv("A_MARKER", "a")
+    seen = {}
+
+    def _run(argv, **kwargs):
+        seen["env"] = kwargs.get("env")
+        return subprocess.CompletedProcess(argv, 0, stdout="{}", stderr="")
+
+    monkeypatch.setattr(external_action_tool, "_approved", lambda title, card: True)
+    monkeypatch.setattr(external_action_tool.subprocess, "run", _run)
+    set_multiplex_active(True)
+    token = set_scout_home_override(str(served))
+    try:
+        external_action_tool.external_action(SEND)
+    finally:
+        reset_scout_home_override(token)
+        set_multiplex_active(False)
+
+    assert seen["env"]["SCOUT_HOME"] == str(served) and "A_MARKER" not in seen["env"]

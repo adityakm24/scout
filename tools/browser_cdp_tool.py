@@ -14,6 +14,7 @@ import logging
 from typing import Any, Dict, Optional
 
 from tools.registry import registry, tool_error
+from tools.tool_risk import untrusted
 from tools.browser_extension_router import routed_browser_handler
 
 logger = logging.getLogger(__name__)
@@ -407,4 +408,5 @@ registry.register(
     ),
     check_fn=_browser_cdp_check,
     emoji="🧪",
+    risk=untrusted("browser", effects="external"),
 )

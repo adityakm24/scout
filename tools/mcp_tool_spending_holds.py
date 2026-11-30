@@ -16,6 +16,7 @@ from datetime import timedelta
 from typing import Any, Optional
 
 from tools.registry import registry, tool_error
+from tools.tool_risk import ToolRisk
 
 logger = logging.getLogger(__name__)
 
@@ -318,4 +319,5 @@ registry.register(
         args.get("drive_minutes"), args.get("delivery_minutes")),
     check_fn=check_schedule_order_requirements,
     emoji="🛒",
+    risk=ToolRisk(effects="persistent", action="schedule an order reminder"),
 )

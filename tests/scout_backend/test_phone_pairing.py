@@ -7,12 +7,18 @@ import subprocess
 import sys
 import time
 from types import SimpleNamespace
+from urllib.parse import unquote
 
 from scout_backend.web_routers import phone
 
 
 def _request(port=9119):
-    return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(bound_port=port)), url=SimpleNamespace(port=port))
+    """A desktop request to a backend whose phone listener is on ``port``."""
+    return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(phone_listener_port=port)), scope={})
+
+
+def _link_token(link):
+    return unquote(link.split("/app/?token=", 1)[1])
 
 
 def _tailnet(monkeypatch, *, running=True, served_port=None):
@@ -25,7 +31,6 @@ def _tailnet(monkeypatch, *, running=True, served_port=None):
 
     monkeypatch.setattr(phone, "_tailscale", lambda: "/usr/bin/tailscale")
     monkeypatch.setattr(phone, "_run", run)
-    monkeypatch.setattr(phone, "_server", lambda: SimpleNamespace(_SESSION_TOKEN="tok/en+"))
 
 
 def test_serve_forwards_tls_terminated_tcp_so_phone_websockets_work():
@@ -50,12 +55,11 @@ def test_tls_terminated_tcp_forward_is_already_served(monkeypatch):
 
     monkeypatch.setattr(phone, "_tailscale", lambda: "/usr/bin/tailscale")
     monkeypatch.setattr(phone, "_run", run)
-    monkeypatch.setattr(phone, "_server", lambda: SimpleNamespace(_SESSION_TOKEN="tok/en+"))
 
     out = phone._pairing(_request())
 
     assert out["tailscale"] == "ready"
-    assert out["link"] == "https://mac.tail1.ts.net/app/?token=tok%2Fen%2B"
+    assert out["link"].startswith("https://mac.tail1.ts.net/app/?token=")
 
 
 def test_the_link_is_the_tailnet_https_address_of_this_backend(monkeypatch):
@@ -64,7 +68,43 @@ def test_the_link_is_the_tailnet_https_address_of_this_backend(monkeypatch):
     out = phone._pairing(_request())
 
     assert out["tailscale"] == "ready"
-    assert out["link"] == "https://mac.tail1.ts.net/app/?token=tok%2Fen%2B"
+    assert out["link"].startswith("https://mac.tail1.ts.net/app/?token=")
+
+
+def test_a_paired_phone_token_authenticates_until_revoked(monkeypatch):
+    """The link carries a token for one phone, not the master token. It authenticates REST and
+    /api/ws on the tailnet's listener, where the master token does not, and stops once revoked."""
+    from fastapi.testclient import TestClient
+
+    import scout_backend.web_server as ws
+    from scout_backend.web_server_chat import _ws_auth_reason
+
+    _tailnet(monkeypatch, served_port=8443)
+    monkeypatch.setattr(ws, "_SESSION_TOKEN", "master-secret")
+    monkeypatch.setattr(ws.app.state, "phone_listener_port", 8443, raising=False)
+    token = _link_token(phone._pairing(_request(8443))["link"])
+    assert token != "master-secret"
+
+    tailnet = TestClient(ws.app, base_url="http://127.0.0.1:8443")  # arrives on the phone listener
+    desktop = TestClient(ws.app, base_url="http://127.0.0.1:9119")
+    probe = "/api/__no_such_route__"  # 401 unauthenticated, 404 once past auth
+
+    def socket_reason(tok, port):
+        fake = SimpleNamespace(query_params={"token": tok}, scope={"app": ws.app, "server": ("127.0.0.1", port)})
+        return _ws_auth_reason(fake)[0]
+
+    assert tailnet.get(probe, headers={"X-Scout-Session-Token": token}).status_code == 404
+    assert socket_reason(token, 8443) is None
+    assert tailnet.get(probe, headers={"X-Scout-Session-Token": "master-secret"}).status_code == 401
+    assert socket_reason("master-secret", 8443) is not None
+
+    devices = desktop.get("/api/phone/devices", headers={"X-Scout-Session-Token": "master-secret"}).json()["devices"]
+    assert len(devices) == 1
+    revoked = desktop.delete(f"/api/phone/devices/{devices[0]['id']}", headers={"X-Scout-Session-Token": "master-secret"})
+    assert revoked.status_code == 200
+
+    assert tailnet.get(probe, headers={"X-Scout-Session-Token": token}).status_code == 401
+    assert socket_reason(token, 8443) is not None
 
 
 def test_no_link_until_the_phone_can_reach_this_backend(monkeypatch):

@@ -1,7 +1,6 @@
 """Dashboard WebSocket plumbing: WS client/origin/auth gates and the Scout Console worker pool."""
 
 import logging
-import hmac
 import urllib.request
 from fastapi import WebSocket
 from typing import Optional
@@ -52,12 +51,14 @@ def _ws_host_origin_reason(ws: "WebSocket") -> Optional[str]:
     trusted — the credential check is the real auth boundary there.
     """
     from scout_backend.web_server import _host_is_accepted, app
+    from scout_backend.web_server_phone import is_phone_listener
     bound_host = getattr(app.state, "bound_host", None)
     if not bound_host:
         return None
     trusted_public_hosts = getattr(app.state, "trusted_public_hosts", frozenset())
+    phone_listener = is_phone_listener(ws.scope)
     host_header = ws.headers.get("host", "")
-    if not _host_is_accepted(host_header, bound_host, trusted_public_hosts):
+    if not _host_is_accepted(host_header, bound_host, trusted_public_hosts, phone_listener=phone_listener):
         return f"host_mismatch host={host_header or '?'} bound={bound_host}"
     origin = ws.headers.get("origin", "")
     if not origin:
@@ -65,7 +66,8 @@ def _ws_host_origin_reason(ws: "WebSocket") -> Optional[str]:
     parsed = urllib.parse.urlparse(origin)
     if parsed.scheme not in {"http", "https"}:
         return None
-    if not parsed.netloc or not _host_is_accepted(parsed.netloc, bound_host, trusted_public_hosts):
+    if not parsed.netloc or not _host_is_accepted(
+            parsed.netloc, bound_host, trusted_public_hosts, phone_listener=phone_listener):
         return f"origin_mismatch origin={origin} bound={bound_host}"
     return None
 
@@ -111,7 +113,7 @@ def _ws_auth_reason(ws: "WebSocket") -> tuple[Optional[str], str]:
     child can reconnect; never injected into the SPA).  The legacy token is
     rejected in gated mode: a leaked ``_SESSION_TOKEN`` must not grant access.
     """
-    from scout_backend.web_server import _SESSION_TOKEN, app
+    from scout_backend.web_server import _session_credential_ok, app
     auth_required = bool(getattr(app.state, "auth_required", False))
     if auth_required:
         # Lazy import — keeps this function importable in test harnesses
@@ -171,7 +173,7 @@ def _ws_auth_reason(ws: "WebSocket") -> tuple[Optional[str], str]:
     token = ws.query_params.get("token", "")
     if not token:
         return "no_credential", "none"
-    if hmac.compare_digest(token.encode(), _SESSION_TOKEN.encode()):
+    if _session_credential_ok(token, ws.scope):
         return None, "token"
     return "token_mismatch", "token"
 

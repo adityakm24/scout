@@ -87,6 +87,12 @@ def scope_for(task_id: Optional[str]) -> Optional[BrowseScope]:
         return _scopes.get(key)
 
 
+def in_browse_task() -> bool:
+    """Whether this call runs inside ``browse_scope`` (the context reaches the tool workers). Such a
+    call whose scope cannot be found must be refused, never treated as unscoped browsing."""
+    return _current_scope_id.get() is not None
+
+
 def active_scope() -> Optional[BrowseScope]:
     """The currently executing browse scope in this context (or the sole active scope)."""
     if (current := _current_scope_id.get()) is not None and (scope := scope_for(current)) is not None:
@@ -125,7 +131,14 @@ def browse_scope(
 def navigation_error(task_id: Optional[str], url: str) -> Optional[str]:
     """Why *url* is off-limits for this browse task, or None (also None outside any browse task)."""
     scope = scope_for(task_id)
-    if scope is None or scope.allows_url(url):
+    if scope is None:
+        if not in_browse_task():
+            return None
+        # Inside a browse task, a tool whose task id does not resolve to the task's scope fails
+        # closed: an unresolved scope must never mean "every domain".
+        return ("Blocked: this browse task's allowed domains could not be confirmed for this browser. "
+                "Finish with status blocked, reason domain_not_allowed.")
+    if scope.allows_url(url):
         return None
     scope.record("browser_navigate", domain=url_host(url), outcome="domain_not_allowed")
     if not scope.task.allowed_domains:

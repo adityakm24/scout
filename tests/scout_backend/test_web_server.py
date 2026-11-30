@@ -1059,6 +1059,8 @@ CONFIG_SCHEMA = ProviderConfigSchema(
 
         monkeypatch.setattr(_web_server_files, "_dashboard_local_update_managed_externally", lambda: False)
         monkeypatch.setattr(_cfg_mod, "detect_install_method", lambda _root: "git")
+        # The test checkout is a receipt-less clone; this exercises the spawn, not that refusal.
+        monkeypatch.setattr("scout_backend.update_contract.developer_checkout_refusal", lambda _root: None)
         monkeypatch.setattr(web_server.secrets, "token_hex", lambda _size: "a" * 32)
         monkeypatch.setattr(_web_server_gateway, "_spawn_scout_action", fake_spawn)
         _web_server_gateway._ACTION_PROCS.pop("scout-update", None)
@@ -1087,6 +1089,7 @@ CONFIG_SCHEMA = ProviderConfigSchema(
 
         monkeypatch.setattr(_web_server_files, "_dashboard_local_update_managed_externally", lambda: False)
         monkeypatch.setattr(_cfg_mod, "detect_install_method", lambda _root: "git")
+        monkeypatch.setattr("scout_backend.update_contract.developer_checkout_refusal", lambda _root: None)  # receipt-less test checkout
         monkeypatch.setattr(
             _web_server_gateway,
             "_spawn_scout_action",
@@ -4533,7 +4536,8 @@ class TestServeIndexMissingIndex:
         monkeypatch.delenv("SCOUT_SERVE_HEADLESS", raising=False)
         spa_app = FastAPI()
         _web_server_dashboard.mount_spa(spa_app)
-        return TestClient(spa_app), dist
+        # The desktop fetches its own backend at a loopback address; only that gets the token.
+        return TestClient(spa_app, base_url="http://127.0.0.1"), dist
 
     def test_missing_index_inside_existing_dist_returns_json_404(
         self, tmp_path, monkeypatch
@@ -4600,7 +4604,7 @@ class TestHeadlessServeTokenPage:
         spa_app = FastAPI()
         spa_app.state.auth_required = gated
         _web_server_dashboard.mount_spa(spa_app)
-        return TestClient(spa_app), ws
+        return TestClient(spa_app, base_url="http://127.0.0.1"), ws
 
     def test_root_serves_token_page_when_not_gated(self, monkeypatch):
         import re
