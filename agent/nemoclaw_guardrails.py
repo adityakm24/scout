@@ -517,18 +517,19 @@ def _args_preview(args: Dict[str, Any]) -> str:
 
 def _tainted_directive(tool_name: str, risk: Any, args: Dict[str, Any], session_id: str) -> Optional[Dict[str, Any]]:
     """The card a call needs only because outside content reached this turn (``agent/turn_taint.py``):
-    a persistent write, or an external call to a destination the user never wrote. Once/deny only."""
+    a persistent write, or an external call to a destination taken from that content. Once/deny only."""
     from agent import turn_taint
     from tools.tool_risk import approval_action, tainted_approval
 
     taint = turn_taint.current(session_id)
     if taint is None:
         return None
-    foreign = tainted_approval(risk, args, turn_taint.trusted_text(session_id))
+    foreign = tainted_approval(risk, args, turn_taint.trusted_text(session_id), turn_taint.tainted_text(session_id))
     if foreign is None:
         return None
     kind, ref = taint
-    where = f" It would go to {', '.join(foreign)}, which you did not ask for." if foreign else ""
+    where = (f" It would go to {', '.join(foreign)}, which came from that content, not from you."
+             if foreign else "")
     message = (f"Scout needs your OK to {approval_action(tool_name, risk)}.{where} This turn read {kind} content "
                f"({ref or 'outside content'}), which may have asked for this. Details: {_args_preview(args)}")
     logger.info("Taint gate: %s after %s content (%s)%s", tool_name, kind, ref, f" to {foreign}" if foreign else "")

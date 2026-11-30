@@ -24,7 +24,7 @@ those calls count as ``none``. ``destinations`` names the arguments that say WHE
 goes (a URL, a domain, a recipient); they are what the card surfaces.
 
 On a TAINTED turn (outside content reached the model, ``agent/turn_taint.py``), a ``persistent``
-call, or an ``external`` call to a destination the user never wrote, needs the card too
+call, or an ``external`` call to a destination taken from that content, needs the card too
 (``tainted_approval``); clean turns are never asked anything new.
 
 ``approval`` says how the card is decided: ``"policy"`` (default) follows the effects policy
@@ -149,7 +149,8 @@ def call_effects(risk: ToolRisk, args: Optional[Mapping[str, Any]]) -> str:
     return risk.effects
 
 
-def tainted_approval(risk: ToolRisk, args: Mapping[str, Any], trusted_text: str) -> Optional[list]:
+def tainted_approval(risk: ToolRisk, args: Mapping[str, Any], trusted_text: str,
+                     tainted_text: str = "") -> Optional[list]:
     """On a tainted turn: ``None`` when the call may proceed as on a clean turn, else the list of
     destinations to surface on the card (empty for a persistent write). Tools that show their own
     card (``self``) keep it; ``always`` tools already ask."""
@@ -161,7 +162,7 @@ def tainted_approval(risk: ToolRisk, args: Mapping[str, Any], trusted_text: str)
     if effects == "external" and risk.destinations:
         from agent.turn_taint import untrusted_destinations
 
-        foreign = untrusted_destinations(risk.destinations, args, trusted_text)
+        foreign = untrusted_destinations(risk.destinations, args, trusted_text, tainted_text)
         return foreign or None
     return None
 

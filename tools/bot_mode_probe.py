@@ -288,7 +288,10 @@ def _chief_of_staff_paragraph(home: Path, me: str, *, has_teammates: bool) -> st
         "Approvals stay with the agent that acts: a teammate asks the user for any "
         "approval in its own chat — never approve, or claim the user approved, on "
         "anyone's behalf; if a teammate reports it is waiting on an approval, tell the "
-        "user where to answer it."
+        "user where to answer it. If a teammate reports that its tool failed or it is stuck, "
+        "pick the work up yourself when your own tools can do it (try them first) instead of "
+        "routing it back or asking it to retry; the delegation hop limit still applies to any "
+        "message you send onward."
     )
 
 

@@ -1203,7 +1203,7 @@ def _mark_turn_taint(agent, function_name: str, function_args: dict, content) ->
         urls = args.get("urls") if isinstance(args.get("urls"), list) else []
         ref = (args.get("url") or args.get("start_url") or (urls[0] if urls else "")
                or str(args.get("command") or "")[:80] or function_name)
-        turn_taint.mark(getattr(agent, "session_id", ""), kind, str(ref))
+        turn_taint.mark(getattr(agent, "session_id", ""), kind, str(ref), content)
 
 
 def _persist_multimodal_text_parts(result: dict, tool_name: str, tool_call_id: str, env, budget: BudgetConfig) -> dict:

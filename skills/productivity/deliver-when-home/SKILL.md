@@ -53,6 +53,7 @@ Load this skill and follow the Procedure. Zepto tools may be deferred: call them
 | Find and add items | `mcp__zepto__search_products` / `search_multiple_products`, `mcp__zepto__update_cart` |
 | Check the basket | `mcp__zepto__view_cart` (prices in paise: ₹ = paise ÷ 100) |
 | Order later | `schedule_order` with `drive_minutes`, `delivery_minutes` |
+| Remind N minutes before arrival | `set_commute_arrival_reminder` after `start_commute_eta_sync` (never planner `reminder_add`: that fires at a clock time) |
 
 ## Procedure
 

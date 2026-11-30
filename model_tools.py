@@ -395,6 +395,17 @@ def _rewrite_cronjob_manage(td: Dict[str, Any], available: set) -> Optional[Dict
     return _fn_def({**td["function"], "description": td["function"].get("description", "") + hint})
 
 
+def _rewrite_planner(td: Dict[str, Any], available: set) -> Optional[Dict[str, Any]]:
+    """Point arrival-relative reminders at the commute tool when the session has it (deferred behind
+    tool search or not): a planner reminder fires at a clock time, never on the live ETA."""
+    if "set_commute_arrival_reminder" not in available:
+        return td
+    hint = (" For a reminder relative to ARRIVING ('5 minutes before I get there / reach work'), call "
+            "set_commute_arrival_reminder after start_commute_eta_sync instead; if it is not in your tool "
+            "list, find it with tool search.")
+    return _fn_def({**td["function"], "description": td["function"].get("description", "") + hint})
+
+
 def _rewrite_browser_exec(td: Dict[str, Any], available: set) -> Optional[Dict[str, Any]]:
     """browser_exec runs arbitrary host Python: a session without the terminal surface
     must not regain host execution via the browser toolset. Session-level gate rather
@@ -482,6 +493,7 @@ _DYNAMIC_SCHEMA_REWRITERS = {
     "browser_vault_fill": _rewrite_browser_vault,
     "delegate_task": _rewrite_delegate_task,
     "cronjob_manage": _rewrite_cronjob_manage,
+    "planner": _rewrite_planner,
 }
 
 

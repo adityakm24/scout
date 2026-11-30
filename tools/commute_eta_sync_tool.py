@@ -730,6 +730,13 @@ def start_commute_eta_sync(
         "tracking_card_markdown": tracking.get("tracking_card_markdown"),
         "tracking_summary": tracking.get("tracking_summary"),
         "origin_address": origin_address,
+        # Named here because the reminder tool may be hidden behind tool search: a model that just
+        # started tracking should not have to guess the next tool's name to remind before arrival.
+        "next_steps": (
+            "To remind the user N minutes before they arrive, call set_commute_arrival_reminder "
+            "(minutes_before, reminder_text); search for it by name if it is not listed. A clock-time "
+            "reminder does not follow the live ETA."
+        ),
         "details": record,
     })
 
@@ -1131,7 +1138,9 @@ SET_COMMUTE_ARRIVAL_REMINDER_SCHEMA = {
         "Schedule a reminder that fires X minutes before arriving at the commute destination "
         "(e.g. '5 mins before reaching Acme Tower, remind me to eat pasta'). "
         "Queues a location-triggered reminder that fires when the phone's refreshed live route ETA "
-        "reaches minutes_before. Requires active commute tracking and background location permission."
+        "reaches minutes_before. Requires active commute tracking and background location permission. "
+        "This is the tool for any reminder relative to arriving ('before I get there'); a clock-time "
+        "reminder cannot follow the live ETA."
     ),
     "parameters": {
         "type": "object",

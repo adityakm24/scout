@@ -31,16 +31,17 @@ PLANNER_SCHEMA = {
         "To-dos: todo_add(title, notes?, due?, priority?), todo_update(id, …changed fields), "
         "todo_complete(id), todo_reopen(id), todo_delete(id). due is a date 'YYYY-MM-DD' or ISO "
         "datetime; priority is none|low|medium|high.\n"
-        "Reminders: reminder_add(text, when, minutes_before?) sends the user `text` at that time on the "
+        "Reminders: reminder_add(text, when) sends the user `text` at a CLOCK time on the "
         "originating messaging chat, or to the profile's persistent Bot Chat for desktop/TUI sessions. "
         "The app notification opens that chat. when: 'in 30m' / 'in 2h' (one-shot, "
         "relative — prefer this for 'in N minutes'), an ISO timestamp '2026-06-01T09:00:00' "
         "(one-shot, local time), 'every day at 9am' / 'every monday 9am' / 'weekdays at 9am' "
         "(recurring). reminder_update(id, text?, when?), reminder_delete(id). The reminder text "
         "is delivered verbatim, so write it to the user ('Call mom').\n\n"
-        "CRITICAL FOR COMMUTES / ARRIVALS: When the user asks for a reminder 'X minutes before arrival / reaching [destination]', "
-        "use minutes_before=X or when='X minutes before arrival'. This requires active commute tracking and queues a location-triggered "
-        "reminder based on refreshed route ETA. Never convert it to a fixed clock time or 'in Xm'.\n\n"
+        "ARRIVALS: for 'X minutes before I arrive / reach [place]', pass minutes_before=X (commute "
+        "tracking must be active). That is handed to the live-ETA arrival reminder and fires when the "
+        "route ETA reaches X minutes, not at a clock time. Never turn it into 'in Xm' or a fixed time; "
+        "if tracking is not active, start it first.\n\n"
         "Every call returns the full current list for its kind. A `warning` in a reminder result "
         "means nothing is running to deliver it yet; pass that on to the user."
     ),
@@ -55,8 +56,8 @@ PLANNER_SCHEMA = {
             "priority": {"type": "string", "enum": ["none", "low", "medium", "high"]},
             "include_done": {"type": "boolean", "description": "todo_list: include completed items (default true)."},
             "text": {"type": "string", "description": "Reminder text delivered to the user (reminder_add, reminder_update)."},
-            "when": {"type": "string", "description": "Reminder time — see the schedule forms above, or '5m before arrival' (location-triggered; requires active commute tracking)."},
-            "minutes_before": {"type": "integer", "description": "Optional: trigger when live route ETA reaches this many minutes before arrival (requires active commute tracking)."},
+            "when": {"type": "string", "description": "Reminder clock time — see the schedule forms above."},
+            "minutes_before": {"type": "integer", "description": "Arrival-relative reminder: fire when the live route ETA reaches this many minutes (requires active commute tracking)."},
         },
         "required": ["action"],
     },
