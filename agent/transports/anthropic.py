@@ -27,6 +27,7 @@ def _unprefix_oauth_tool_name(name: str) -> str:
 _BUILD_KWARG_DEFAULTS = {
     "max_tokens": 16384, "reasoning_config": None, "tool_choice": None, "is_oauth": False, "preserve_dots": False,
     "context_length": None, "base_url": None, "fast_mode": False, "drop_context_1m_beta": False,
+    "context_management": None, "tool_search": False,
 }
 
 
@@ -94,10 +95,16 @@ class AnthropicTransport(ProviderTransport):
         stop_details = _to_plain_data(getattr(response, "stop_details", None))
         if stop_details is not None:
             provider_data["stop_details"] = stop_details
-        # Ordered channel only for the shape the parallel lists reconstruct wrongly.
+        # Ordered channel only for the shapes the parallel lists cannot carry: signed thinking
+        # interleaved with tool_use, and server-side blocks (compaction, tool search) replayed
+        # verbatim. Server blocks also get a redacted durable copy (agent/anthropic_server_blocks.py).
         signed = any(b.get("type") in _THINKING_TYPES and (b.get("signature") or b.get("data")) for b in ordered_blocks)
-        if signed and any(b.get("type") == "tool_use" for b in ordered_blocks):
+        from agent.anthropic_server_blocks import durable_server_blocks
+        server_blocks = durable_server_blocks(ordered_blocks)
+        if (signed and any(b.get("type") == "tool_use" for b in ordered_blocks)) or server_blocks:
             provider_data["anthropic_content_blocks"] = ordered_blocks
+        if server_blocks:
+            provider_data["anthropic_server_blocks"] = server_blocks
         return NormalizedResponse(
             content="\n".join(text_parts) if text_parts else None, tool_calls=tool_calls or None,
             finish_reason=self.response_finish_reason(response),

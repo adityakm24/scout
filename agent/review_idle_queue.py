@@ -100,6 +100,10 @@ class ReviewIdleQueue:
         with self._lock:
             existing = self._pending.get(session_key)
             enqueued_at = existing.enqueued_at if existing is not None else self._now()
+            if existing is not None and "review_since" in kwargs:
+                # The replaced review's window must stay covered by the one that replaces it.
+                kwargs = {**kwargs, "review_since": min(
+                    int(existing.kwargs.get("review_since", 0) or 0), int(kwargs["review_since"] or 0))}
             self._pending[session_key] = _PendingReview(
                 agent, session_key, kwargs, enqueued_at, contextvars.copy_context())
         self._ensure_thread()

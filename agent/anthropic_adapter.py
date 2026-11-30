@@ -221,6 +221,8 @@ _TOOL_STREAMING_BETA = "fine-grained-tool-streaming-2025-05-14"
 _COMMON_BETAS = ["interleaved-thinking-2025-05-14", _TOOL_STREAMING_BETA]
 _CONTEXT_1M_BETA = "context-1m-2025-08-07"
 _FAST_MODE_BETA = "fast-mode-2026-02-01"
+# Enables ``thinking.block_binding`` (see ``_bind_thinking_leniently``).
+_THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01"
 # Required for OAuth/subscription auth; matches Claude Code / pi-ai / OpenCode.
 _OAUTH_ONLY_BETAS = ["claude-code-20250219", "oauth-2025-04-20"]
 
@@ -616,6 +618,7 @@ def build_anthropic_kwargs(
     reasoning_config: Optional[Dict[str, Any]], tool_choice: Optional[str] = None,
     is_oauth: bool = False, preserve_dots: bool = False, context_length: Optional[int] = None,
     base_url: str | None = None, fast_mode: bool = False, drop_context_1m_beta: bool = False,
+    context_management: Optional[Dict[str, Any]] = None, tool_search: bool = False,
 ) -> Dict[str, Any]:
     """Build kwargs for anthropic.messages.create(). ``max_tokens`` is the OUTPUT cap for one
     response; ``context_length`` is the TOTAL window (input + output). ``max_tokens=None`` uses the
@@ -624,9 +627,20 @@ def build_anthropic_kwargs(
     "max_tokens too large given prompt" and retry smaller (parse_available_output_tokens_from_error).
     ``is_oauth`` applies Claude Code compatibility transforms; ``preserve_dots`` keeps model-name
     dots (DashScope: qwen3.5-plus); a third-party ``base_url`` strips thinking signatures;
-    ``fast_mode`` adds ``extra_body.speed="fast"`` plus the fast-mode beta on native Anthropic only."""
+    ``fast_mode`` adds ``extra_body.speed="fast"`` plus the fast-mode beta on native Anthropic only;
+    ``context_management`` (``agent/anthropic_context_management.py``) likewise, with its betas;
+    ``tool_search`` (``agent/tool_disclosure.py``) sends tools marked ``defer_loading`` deferred plus
+    the server tool search tool."""
     system, anthropic_messages = convert_messages_to_anthropic(messages, base_url=base_url, model=model)
     anthropic_tools = convert_tools_to_anthropic(tools) if tools else []
+    native = not _is_third_party_anthropic_endpoint(base_url)
+    tool_search = tool_search and native
+    if tool_search:
+        deferred = {(t.get("function") or {}).get("name") for t in tools or () if t.get("defer_loading")}
+        for tool in anthropic_tools:
+            if tool["name"] in deferred:
+                tool["defer_loading"] = True
+                tool.pop("cache_control", None)
     model = normalize_model_name(model, preserve_dots=preserve_dots)
     # Non-positive/non-finite values fail locally instead of 400-ing upstream.
     effective_max_tokens = _resolve_anthropic_messages_max_tokens(max_tokens, model, context_length=context_length)
@@ -635,6 +649,10 @@ def build_anthropic_kwargs(
     to_wire = _oauth_wire_namer(anthropic_tools) if is_oauth else None
     if to_wire:
         system = _apply_claude_code_identity(system, anthropic_tools, anthropic_messages, to_wire)
+    if tool_search:  # after the OAuth renames: the server tool's name is fixed by the API
+        from agent.tool_disclosure import ANTHROPIC_TOOL_SEARCH_TOOL
+        loaded = sum(1 for tool in anthropic_tools if not tool.get("defer_loading"))
+        anthropic_tools.insert(loaded, dict(ANTHROPIC_TOOL_SEARCH_TOOL))
     kwargs: Dict[str, Any] = {"model": model, "messages": anthropic_messages, "max_tokens": effective_max_tokens}
     if system:
         kwargs["system"] = system
@@ -669,11 +687,50 @@ def build_anthropic_kwargs(
     # Fast mode: native Anthropic only — third-party providers reject the unknown beta/param and
     # Anthropic scopes it to the Claude API (not Bedrock/Vertex/Foundry). Per-request extra_headers
     # OVERRIDE the client-level anthropic-beta header, so rebuild the full beta list.
-    if fast_mode and not _is_third_party_anthropic_endpoint(base_url) and _supports_fast_mode(model):
+    extra_betas = []
+    if fast_mode and native and _supports_fast_mode(model):
         kwargs.setdefault("extra_body", {})["speed"] = "fast"
+        extra_betas.append(_FAST_MODE_BETA)
+    if native and _bind_thinking_leniently(kwargs, anthropic_messages, model):
+        extra_betas.append(_THINKING_BINDING_BETA)
+    from agent.anthropic_context_management import COMPACTION_BETA, finalize_context_management
+    from agent.anthropic_server_blocks import apply_server_block_replay
+    context_management, cm_betas = finalize_context_management(
+        context_management if native else None, (t.get("name", "") for t in kwargs.get("tools") or ()), to_wire)
+    apply_server_block_replay(anthropic_messages, compaction_active=COMPACTION_BETA in cm_betas,
+                              tool_search_active=tool_search and "tools" in kwargs)
+    if context_management:
+        kwargs.setdefault("extra_body", {})["context_management"] = context_management
+        extra_betas.extend(cm_betas)
+    if extra_betas:
         betas = _common_betas_for_base_url(base_url, drop_context_1m_beta=drop_context_1m_beta)
-        kwargs["extra_headers"] = _beta_header(betas + (_OAUTH_ONLY_BETAS if is_oauth else []) + [_FAST_MODE_BETA])
+        kwargs["extra_headers"] = _beta_header(betas + (_OAUTH_ONLY_BETAS if is_oauth else []) + extra_betas)
     return kwargs
+
+
+def _bind_thinking_leniently(kwargs: Dict[str, Any], anthropic_messages: List[Dict[str, Any]], model: str) -> bool:
+    """Ask Anthropic to drop, rather than 400 on, a replayed thinking block whose conversation
+    prefix changed since it was signed. Screenshot eviction and tool-result trimming rewrite
+    earlier turns; the Browser Agent did both on every step and died on "Invalid `signature` in
+    `thinking` block. The block is bound to a different conversation".
+
+    ``block_binding`` is rejected beside ``type: disabled`` and needs an explicit type. Without a
+    ``thinking`` param an adaptive model already thinks by default, so naming ``adaptive`` there
+    keeps the mode it had; other requests are left exactly as built."""
+    thinking = kwargs.get("thinking")
+    if isinstance(thinking, dict):
+        if thinking.get("type") not in ("adaptive", "enabled"):
+            return False
+    elif _supports_adaptive_thinking(model) and any(
+        isinstance(block, dict) and block.get("type") in ("thinking", "redacted_thinking")
+        for message in anthropic_messages if message.get("role") == "assistant"
+        for block in (message.get("content") if isinstance(message.get("content"), list) else ())
+    ):
+        thinking = kwargs["thinking"] = {"type": "adaptive"}
+    else:
+        return False
+    thinking["block_binding"] = {"prefix_mismatch_behavior": "drop_block"}
+    return True
 
 
 # Keys exclusive to the OpenAI Responses / Codex shape; the Messages SDK raises ``TypeError: ...

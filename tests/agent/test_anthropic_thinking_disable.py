@@ -87,12 +87,12 @@ class TestEnablePathIsUnchanged:
 
     def test_adaptive_enable_still_sends_adaptive_plus_effort(self) -> None:
         kwargs = _kwargs("anthropic/claude-opus-5", {"enabled": True, "effort": "high"})
-        assert kwargs["thinking"] == {"type": "adaptive", "display": "summarized"}
+        assert (kwargs["thinking"]["type"], kwargs["thinking"]["display"]) == ("adaptive", "summarized")
         assert kwargs["output_config"] == {"effort": "high"}
 
     def test_mandatory_model_still_thinks_when_asked_to(self) -> None:
         kwargs = _kwargs("anthropic/claude-fable-5", {"enabled": True, "effort": "max"})
-        assert kwargs["thinking"] == {"type": "adaptive", "display": "summarized"}
+        assert (kwargs["thinking"]["type"], kwargs["thinking"]["display"]) == ("adaptive", "summarized")
         assert kwargs["output_config"] == {"effort": "max"}
 
     def test_legacy_enable_still_sends_budget_tokens(self) -> None:

@@ -1574,7 +1574,7 @@ class SessionDB(
     # UPDATE equals applying them sequentially). Exact readers call flush_token_counts().
     _TOKEN_DELTA_SUM_FIELDS = (
         "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens",
-        "api_call_count",
+        "api_call_count", "web_search_requests",
     )
     _TOKEN_DELTA_COST_FIELDS = ("estimated_cost_usd", "actual_cost_usd")
     _TOKEN_DELTA_ROUTE_FIELDS = (
@@ -1610,7 +1610,7 @@ class SessionDB(
         "finish_reason, reasoning, reasoning_content, reasoning_details, "
         "codex_reasoning_items, codex_message_items, platform_message_id, observed, "
         "_compressed_summary, timestamp, active, api_content, display_kind, display_metadata, message_uid, "
-        "absorbed_message_uids, tool_call_uids, tool_call_uid"
+        "absorbed_message_uids, tool_call_uids, tool_call_uid, anthropic_server_blocks"
     )
 
     # ── Meta key/value (scheduler bookkeeping) ──

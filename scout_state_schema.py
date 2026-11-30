@@ -92,6 +92,7 @@ _SESSION_MODEL_USAGE_HEAL_DDL = """CREATE TABLE session_model_usage (
     cost_source TEXT,
     first_seen REAL,
     last_seen REAL,
+    web_search_requests INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (session_id, model, billing_provider, billing_base_url, billing_mode, task)
 )"""
 # v22-migration rendering of the same table (column lines at 35 spaces, paren at 31; pinned SQL).

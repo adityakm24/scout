@@ -33,8 +33,11 @@ _INSERT_MESSAGE_SQL = """INSERT INTO messages (session_id, role, content, tool_c
                    reasoning, reasoning_content, reasoning_details, codex_reasoning_items,
                    codex_message_items, platform_message_id, observed, _compressed_summary, active, api_content, display_kind,
                    display_metadata, display_identity, message_uid, absorbed_message_uids, tool_call_uids,
-                   tool_call_uid)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
+                   tool_call_uid, anthropic_server_blocks)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
+# Assistant-only JSON sidecars replayed to the provider. ``anthropic_server_blocks``: server-side
+# content blocks (compaction summaries, tool-search calls/results) that must survive a reload.
+_REPLAY_JSON_COLUMNS = ("reasoning_details", "codex_reasoning_items", "codex_message_items", "anthropic_server_blocks")
 # Every column this module knows how to read: the ones it writes plus the three SQLite/compaction
 # owns. `_row_to_message_dict` drops raw bytes ONLY outside this set — a schema column keeps its
 # key (and its typed decoder) even when a row holds a BLOB, so no reader ever loses msg["content"].
@@ -283,7 +286,8 @@ class SessionMessagesMixin:
             _str_or_none(msg.get("api_content")), _str_or_none(msg.get("display_kind")),
             display_metadata, self._display_identity(self._display_dedupe_key(identity_row)),
             message_uid_or_none(msg), _absorbed_uids_json(msg),
-            _tool_call_uids_json(msg), _tool_call_uid_or_none(msg))
+            _tool_call_uids_json(msg), _tool_call_uid_or_none(msg),
+            self._reasoning_json_text(_reasoning("anthropic_server_blocks")))
 
     @staticmethod
     def _stamp_tool_call_uids(msg: Dict[str, Any], tool_calls: Any, batch_index: Dict[str, str]) -> None:
@@ -357,7 +361,7 @@ class SessionMessagesMixin:
             for column in ("reasoning", "reasoning_content"):
                 if row[column] is not None:
                     msg[column] = row[column]
-            for column in ("reasoning_details", "codex_reasoning_items", "codex_message_items"):
+            for column in _REPLAY_JSON_COLUMNS:
                 if row[column]:
                     msg[column] = _json_or(
                         row[column], None, f"Failed to deserialize repaired {column}, falling back to None"
@@ -386,7 +390,7 @@ class SessionMessagesMixin:
         api_content: Optional[str] = None, display_kind: Optional[str] = None,
         display_metadata: Optional[Dict[str, Any]] = None, compression_lock_holder: Optional[str] = None,
         turn_lease_holder: Optional[str] = None, turn_lease_ttl_seconds: float = 300.0,
-        message_uid: Optional[str] = None) -> int:
+        message_uid: Optional[str] = None, anthropic_server_blocks: Any = None) -> int:
         """Append one message; returns the row id and bumps the session counters. ``platform_message_id``:
         the platform's own id. ``api_content``: byte-fidelity sidecar, the exact string sent to the API when
         it differed from ``content``, stored as sent except lone surrogates. ``message_uid``: the id a caller
@@ -1652,7 +1656,7 @@ class SessionMessagesMixin:
                     msg["reasoning_content"] = row["reasoning_content"]
                 msg.update(
                     (col, _json_or(row[col], None, f"Failed to deserialize {col}, falling back to None"))
-                    for col in ("reasoning_details", "codex_reasoning_items", "codex_message_items") if row[col])
+                    for col in _REPLAY_JSON_COLUMNS if row[col])
                 if msg.get("tool_calls"):
                     unindexed_tool_owners.append(msg)
             elif row["role"] == "user":

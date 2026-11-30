@@ -147,14 +147,17 @@ def cancel_background_review_for_live_turn(agent: Any) -> None:
 
 # Aux-model routing: by default ("auto") the fork runs on the MAIN model and replays the full
 # conversation as warm cache reads. When auxiliary.background_review.{provider,model} routes it
-# to a DIFFERENT model the cache is cold anyway, so the fork replays a compact digest instead.
+# to a DIFFERENT model — or "auto" on a Claude main route picks the cheap helper (Haiku) — the
+# cache is cold anyway, so the fork replays a compact digest of the turns since the last review.
 _REVIEW_MAX_ITERATIONS = 16
 # Aggregate INPUT-token budget for one review fork (checked in conversation_loop's
-# ``_review_input_budget_exhausted``). Request #1 replays the full snapshot as a warm cache read
-# (both compression gates deferred until the first response); compaction then bounds each
-# request, but nothing else caps the SUM across the tool loop. The default leaves 25% of the
-# review model's context window available and never exceeds the historical cloud-scale ceiling.
+# ``_review_input_budget_exhausted``; counts UNCACHED input, so warm cache reads on the same-model
+# path are nearly free). Request #1 replays the snapshot (both compression gates deferred until
+# the first response); compaction then bounds each request, but nothing else caps the SUM across
+# the tool loop. The default is a small fixed budget — a review reads the turns since the last
+# review, not the whole session — and never more than 75% of a small review model's window.
 # Override via ``auxiliary.background_review.max_input_tokens``; <= 0 disables.
+_REVIEW_DEFAULT_INPUT_TOKENS = 24_000
 _REVIEW_MAX_INPUT_TOKENS_CAP = 600_000
 _REVIEW_INPUT_CONTEXT_FRACTION = 0.75
 _REVIEW_MAX_INPUT_TOKENS_FALLBACK = 120_000
@@ -194,13 +197,23 @@ def _review_input_token_budget(
     task_cfg: Optional[Dict[str, Any]] = None, review_agent: Any = None,
 ) -> Optional[int]:
     """Aggregate input-token budget for one review fork (None = unlimited; <= 0 disables). Unset
-    or malformed ``max_input_tokens`` → derived from ``review_agent``'s context window."""
+    or malformed ``max_input_tokens`` → ``_REVIEW_DEFAULT_INPUT_TOKENS``, lowered to 75% of
+    ``review_agent``'s context window when that is smaller."""
     task = _background_review_task_config(task_cfg)
     try:
         budget = int(task["max_input_tokens"])
     except (KeyError, TypeError, ValueError):
-        return _context_derived_review_input_budget(review_agent)
+        return min(_REVIEW_DEFAULT_INPUT_TOKENS, _context_derived_review_input_budget(review_agent))
     return budget if budget > 0 else None
+
+
+def _digest_char_budget(review_agent: Any) -> Optional[int]:
+    """Characters the routed digest may replay: half the fork's input budget (~4 chars/token),
+    leaving the other half for the system prompt and the review's own tool loop."""
+    budget = getattr(review_agent, "_review_input_token_budget", None)
+    if not isinstance(budget, int) or isinstance(budget, bool) or budget <= 0:
+        return None
+    return budget * 2
 
 
 def load_background_review_settings() -> tuple[bool, Dict[str, Any]]:
@@ -220,11 +233,15 @@ def load_background_review_settings() -> tuple[bool, Dict[str, Any]]:
         return True, {}
 
 
-def _resolve_review_runtime(agent: Any, task_cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def _resolve_review_runtime(
+    agent: Any, task_cfg: Optional[Dict[str, Any]] = None, task_name: str = "background_review",
+) -> Dict[str, Any]:
     """Resolve provider/model/credentials for the review fork. Default (auto / unset / same as
     parent): the parent's live runtime with ``routed=False`` (codex_app_server -> codex_responses
-    downgrade applied). When ``auxiliary.background_review.{provider,model}`` names a different
-    concrete model, resolve that runtime and set ``routed=True``."""
+    downgrade applied) — except that an unpinned ``task_name`` on a Claude main route runs on the
+    provider's cheap helper model with the parent's credentials (``routed=True``: a different
+    model's cache is cold, so the fork replays a digest). When ``auxiliary.<task>.{provider,model}``
+    names a different concrete model, resolve that runtime and set ``routed=True``."""
     parent_runtime = agent._current_main_runtime()
     parent_api_mode = parent_runtime.get("api_mode") or None
     parent = {
@@ -243,7 +260,9 @@ def _resolve_review_runtime(agent: Any, task_cfg: Optional[Dict[str, Any]] = Non
     if not (task_provider and task_provider != "auto" and task_model) or (
         task_provider == (agent.provider or "") and task_model == (agent.model or "")  # same as parent
     ):
-        return parent
+        from agent.auxiliary_client_cheap_default import helper_model_for_task
+        helper = helper_model_for_task(agent.provider, agent.model, task_name, task)
+        return {**parent, "model": helper, "routed": True} if helper else parent
     try:
         from scout_backend.runtime_provider import resolve_runtime_provider
         rp = resolve_runtime_provider(
@@ -299,20 +318,30 @@ def _msg_text(m: Dict) -> str:
     return c.strip() if isinstance(c, str) else ""
 
 
-def _digest_history(messages_snapshot: List[Dict], tail: int = 24) -> List[Dict]:
+def _digest_history(
+    messages_snapshot: List[Dict], tail: int = 24, since: int = 0, max_chars: Optional[int] = None,
+) -> List[Dict]:
     """Compact replay for the routed (different-model) path only: keep the recent ``tail``
     messages verbatim (extended so the kept run never starts on a tool result) and collapse older
-    turns into one synthetic user-role digest, preserving role alternation."""
+    turns into one synthetic user-role digest, preserving role alternation.
+
+    ``since`` (the background-review cursor) drops turns an earlier review already read, so a
+    review replays only what happened since the last one. ``max_chars`` bounds the replay:
+    oversized tool results in the kept run are clipped first, then the oldest digest lines go."""
     msgs = list(messages_snapshot or [])
+    windowed = 0 < since < len(msgs)
+    if windowed:
+        while since > 0 and isinstance(msgs[since], dict) and msgs[since].get("role") == "tool":
+            since -= 1  # never open on an orphaned tool result
+        msgs = msgs[since:]
+    keep = msgs
+    lines: List[str] = []
     while len(msgs) > tail:
-        keep = msgs[-tail:]
-        if not (isinstance(keep[0], dict) and keep[0].get("role") == "tool"):
+        if not (isinstance(msgs[-tail], dict) and msgs[-tail].get("role") == "tool"):
+            keep = msgs[-tail:]
             break
         tail += 1
-    else:
-        return msgs
-    lines: List[str] = []
-    for m in msgs[:-len(keep)]:
+    for m in msgs[:len(msgs) - len(keep)]:
         if not isinstance(m, dict):
             continue
         role, text = m.get("role"), _msg_text(m).replace("\n", " ")
@@ -324,12 +353,43 @@ def _digest_history(messages_snapshot: List[Dict], tail: int = 24) -> List[Dict]
                 lines.append(f"ASSISTANT[tools: {', '.join(names)}]")
             if text:
                 lines.append(f"ASSISTANT: {text[:200]}")
+    if max_chars is not None:
+        keep = _clip_kept_tool_results(keep, max_chars)
+        budget_left = max_chars - sum(len(_msg_text(m)) for m in keep if isinstance(m, dict))
+        while lines and sum(len(line) + 1 for line in lines) > max(0, budget_left):
+            lines.pop(0)
+    if not lines:
+        if windowed and keep and not (isinstance(keep[0], dict) and keep[0].get("role") == "user"):
+            # The window may open on an assistant turn; a provider needs a user turn first.
+            return [{"role": "user", "content": _DIGEST_WINDOW_NOTE}] + keep
+        return keep
     digest = (
         "[Earlier conversation digest — older turns summarised to bound the "
         "review's cold-write cost on the routed aux model. Recent turns "
         "follow verbatim below.]\n" + "\n".join(lines)
     )
     return [{"role": "user", "content": digest}] + keep
+
+
+_DIGEST_WINDOW_NOTE = "[Turns before this point were covered by an earlier review; the turns since then follow.]"
+# A clipped tool result keeps its head (what the call returned) and says it was cut.
+_DIGEST_TOOL_RESULT_FLOOR = 600
+
+
+def _clip_kept_tool_results(keep: List[Dict], max_chars: int) -> List[Dict]:
+    """Copy of ``keep`` whose string tool results share ``max_chars`` (others untouched)."""
+    total = sum(len(_msg_text(m)) for m in keep if isinstance(m, dict))
+    if total <= max_chars:
+        return keep
+    tool_count = sum(1 for m in keep if isinstance(m, dict) and m.get("role") == "tool")
+    per_result = max(_DIGEST_TOOL_RESULT_FLOOR, max_chars // max(1, 2 * tool_count))
+    clipped: List[Dict] = []
+    for m in keep:
+        content = m.get("content") if isinstance(m, dict) else None
+        if isinstance(m, dict) and m.get("role") == "tool" and isinstance(content, str) and len(content) > per_result:
+            m = {**m, "content": content[:per_result] + f"\n[... {len(content) - per_result} chars clipped for the review]"}
+        clipped.append(m)
+    return clipped
 
 
 # Review prompts. AIAgent exposes them as class attributes (``_MEMORY_REVIEW_PROMPT`` etc.) so
@@ -772,6 +832,8 @@ def _snapshot_review_usage(review_agent: Any) -> Dict[str, Any]:
         **{key: getattr(review_agent, key, None) for key in ("model", "provider", "base_url")},
         **{key: int(getattr(review_agent, f"session_{key}", 0) or 0) for key in _USAGE_COUNTERS},
         "estimated_cost_usd": getattr(review_agent, "session_estimated_cost_usd", None),
+        **{key: value if isinstance(value := getattr(review_agent, f"session_{key}", None), str) else None
+           for key in ("cost_status", "cost_source")},
     }
 
 
@@ -789,8 +851,8 @@ def _record_review_usage_to_parent(parent_agent: Any, usage: Dict[str, Any]) -> 
         session_db.record_auxiliary_usage(
             session_id, task="background_review", model=usage.get("model"),
             billing_provider=usage.get("provider"), billing_base_url=usage.get("base_url"),
-            estimated_cost_usd=usage.get("estimated_cost_usd"),
-            api_call_count=counts.pop("api_calls"), **counts,
+            estimated_cost_usd=usage.get("estimated_cost_usd"), cost_status=usage.get("cost_status"),
+            cost_source=usage.get("cost_source"), api_call_count=counts.pop("api_calls"), **counts,
         )
     except Exception as e:
         logger.debug("Background review usage recording failed (non-fatal): %s", e)
@@ -977,7 +1039,7 @@ def build_cache_parity_fork(
     from run_agent import AIAgent  # local: avoids a circular import at load
     # Inherit the parent's live runtime: AIAgent.__init__'s env auto-resolution fails for
     # OAuth-only providers, session-scoped creds and credential pools.
-    _rt = _resolve_review_runtime(agent, task_cfg)
+    _rt = _resolve_review_runtime(agent, task_cfg, task_name=write_origin)
     _routed = bool(_rt.get("routed"))
     # A configured effort is dropped on the same-model path (cache parity) — say so once, visible,
     # instead of leaving the set-but-ignored key invisible (#104116). Routed forks honor it
@@ -1148,7 +1210,7 @@ def _release_fork_clients(review_agent: Any) -> None:
 def _run_review_fork(
     agent: Any, messages_snapshot: List[Dict], prompt: str, task_cfg: Optional[Dict[str, Any]],
     review_run: Optional[_BackgroundReviewRun], st: _ReviewForkState, review_memory: bool = False,
-    explicit: bool = False,
+    explicit: bool = False, review_since: int = 0,
 ) -> None:
     """Fork phase (inside thread-scoped silence): build the fork, run the prompt under the tool
     whitelist, snapshot its messages/usage, release its clients. Partial progress lands on ``st``
@@ -1190,7 +1252,9 @@ def _run_review_fork(
                     "management tools. Other tools will be denied "
                     "at runtime — do not attempt them." + prompt_extra
                 ),
-                conversation_history=_digest_history(messages_snapshot) if _routed else messages_snapshot,
+                conversation_history=_digest_history(
+                    messages_snapshot, since=review_since,
+                    max_chars=_digest_char_budget(st.review_agent)) if _routed else messages_snapshot,
             )
     finally:
         clear_thread_tool_whitelist()
@@ -1220,7 +1284,7 @@ def _publish_review_summary(agent: Any, actions: List[str]) -> None:
 def _run_review_in_thread(
     agent: Any, messages_snapshot: List[Dict], prompt: str,
     task_cfg: Optional[Dict[str, Any]] = None, review_run: Optional[_BackgroundReviewRun] = None,
-    review_memory: bool = False, explicit: bool = False,
+    review_memory: bool = False, explicit: bool = False, review_since: int = 0,
 ) -> None:
     """Daemon-thread worker: build the fork, run the prompt, surface the action summary via
     ``agent._safe_print`` / ``background_review_callback``. ``review_run`` (from
@@ -1255,7 +1319,8 @@ def _run_review_in_thread(
         # their console output (#55769 / #55925). ``thread_scoped_silence`` routes only this thread's writes
         # to devnull and leaves all other threads on the real streams.
         with thread_scoped_silence():
-            _run_review_fork(agent, messages_snapshot, prompt, task_cfg, review_run, st, review_memory, explicit)
+            _run_review_fork(agent, messages_snapshot, prompt, task_cfg, review_run, st, review_memory, explicit,
+                             review_since)
         # A buggy/legacy tool response shape must NOT take down the whole review (the outer
         # except would discard every action the fork DID complete), so coerce to an empty list.
         try:
@@ -1312,7 +1377,7 @@ def spawn_background_review_thread(
     agent: Any, messages_snapshot: List[Dict], review_memory: bool = False,
     review_skills: bool = False, focus: Optional[str] = None,
     task_cfg: Optional[Dict[str, Any]] = None, review_run: Optional[_BackgroundReviewRun] = None,
-    explicit: bool = False,
+    explicit: bool = False, review_since: int = 0,
 ):
     """Return ``(target, prompt)``; the caller builds the ``threading.Thread`` so test patches of
     ``run_agent.threading.Thread`` keep working. ``focus`` (``/refine [instructions]``) is appended
@@ -1334,7 +1399,7 @@ def spawn_background_review_thread(
     def _target() -> None:  # resolves _run_review_in_thread at call time (tests patch it)
         _run_review_in_thread(
             agent, messages_snapshot, prompt, task_cfg=task_cfg, review_run=review_run,
-            review_memory=review_memory, explicit=explicit)
+            review_memory=review_memory, explicit=explicit, review_since=review_since)
 
     return _target, prompt
 

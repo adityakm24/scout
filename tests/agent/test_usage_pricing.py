@@ -896,3 +896,18 @@ def test_anthropic_fast_response_without_a_fast_rate_is_unknown():
     result = estimate_usage_cost("claude-sonnet-4-6", _anthropic_usage("fast"), provider="anthropic")
     assert result.amount_usd is None
     assert result.status == "unknown"
+
+
+def test_every_anthropic_picker_model_has_a_price(monkeypatch):
+    """A Claude model the picker offers must bill through the Anthropic price table, or the
+    app's spend tracking silently reads $0 for it (Sonnet 5.5 and Haiku 5.5 shipped unpriced)."""
+    from scout_backend.models_catalog_static import _PROVIDER_MODELS
+
+    monkeypatch.setattr("agent.usage_pricing.fetch_endpoint_model_metadata", lambda *_a, **_k: {})
+    usage = CanonicalUsage(input_tokens=1_000, output_tokens=1_000, cache_read_tokens=1_000)
+    unpriced = [
+        model
+        for model in _PROVIDER_MODELS["anthropic"]
+        if estimate_usage_cost(model, usage, provider="anthropic").status != "estimated"
+    ]
+    assert not unpriced, unpriced

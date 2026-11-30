@@ -746,6 +746,14 @@ def finalize_turn(
         interrupted=interrupted, messages=messages,
     )
 
+    # ``trigger: smart``: an interval-due memory review runs only when the turns since the last
+    # review hold something worth remembering (deterministic, no model call).
+    if _should_review_memory and final_response and not interrupted:
+        from agent.background_review import _background_review_task_config
+        from agent.background_review_gate import gate_memory_review
+        _should_review_memory, _reason = gate_memory_review(agent, messages, _background_review_task_config())
+        logger.debug("Background memory review %s (%s)", "due" if _should_review_memory else "skipped",
+                     _reason or "nothing memory-worthy since the last review")
     # Background memory/skill review runs AFTER delivery so it never competes with the
     # user's task. Suppressed by skip_background_review (e.g. cron): the fork costs
     # ~30K tokens / event with no human-in-the-loop benefit. Best-effort; the review

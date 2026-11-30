@@ -83,6 +83,8 @@ class NormalizedResponse:
     # thinking with tool_use (replay order invalidates signatures otherwise).
     anthropic_content_blocks = property(lambda self: self._pd("anthropic_content_blocks"))
     bedrock_content_blocks = property(lambda self: self._pd("bedrock_content_blocks"))  # order-preserving Converse blocks
+    # Durable (redacted) server-side Anthropic blocks: compaction summary, tool-search call/result.
+    anthropic_server_blocks = property(lambda self: self._pd("anthropic_server_blocks"))
     codex_reasoning_items = property(lambda self: self._pd("codex_reasoning_items"))
     codex_message_items = property(lambda self: self._pd("codex_message_items"))
 

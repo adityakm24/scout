@@ -237,19 +237,19 @@ def test_review_input_token_budget_resolution(config_value, expected):
     assert _review_input_token_budget(config_value) == expected
 
 
-def test_review_input_token_budget_default_tracks_forks_context_window():
-    """Unset or malformed ``max_input_tokens`` → 75% of the fork's RESOLVED window (a 65k local
-    model gets ~49k, not the cloud-scale 600k), capped at 600k; unknown window → 120k fallback."""
-    from agent.background_review import _review_input_token_budget
+def test_review_input_token_budget_default_is_small_and_never_exceeds_a_small_window():
+    """Unset or malformed ``max_input_tokens`` → the small fixed review budget (a review reads the
+    turns since the last review, not the session), lowered to 75% of a SMALLER fork window."""
+    from agent.background_review import _REVIEW_DEFAULT_INPUT_TOKENS, _review_input_token_budget
 
     def fork(window):
         return SimpleNamespace(context_compressor=SimpleNamespace(context_length=window))
 
-    assert _review_input_token_budget({}, fork(65_536)) == 49_152
-    assert _review_input_token_budget({"max_input_tokens": "not-a-number"}, fork(65_536)) == 49_152
-    assert _review_input_token_budget({}, fork(2_000_000)) == 600_000
-    assert _review_input_token_budget({}, fork(None)) == 120_000
-    assert _review_input_token_budget({}, None) == 120_000
+    for window in (1_000_000, 200_000, None):
+        assert _review_input_token_budget({}, fork(window)) == _REVIEW_DEFAULT_INPUT_TOKENS
+    assert _review_input_token_budget({"max_input_tokens": "not-a-number"}, None) == _REVIEW_DEFAULT_INPUT_TOKENS
+    small = 16_384
+    assert _review_input_token_budget({}, fork(small)) == int(small * 0.75) < _REVIEW_DEFAULT_INPUT_TOKENS
 
 
 def test_background_review_config_does_not_freeze_a_fixed_input_budget():

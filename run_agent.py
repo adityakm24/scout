@@ -798,6 +798,14 @@ class AIAgent(
             if not enabled:
                 return
 
+        # Automatic reviews read only the turns since the previous one (the routed digest's window);
+        # /refine reviews the whole conversation.
+        review_since = 0
+        if focus is None and not explicit:
+            from agent.background_review_gate import advance_review_cursor, review_window_start
+            review_since = review_window_start(self, messages_snapshot)
+            advance_review_cursor(self, messages_snapshot)
+
         # Structural clone at the single chokepoint: the fork sanitizes in place, and a shallow copy would
         # alias the live history's nested tool_calls/content.
         # Structural clone at the single chokepoint every review path (automatic, /refine, idle-queue
@@ -805,7 +813,7 @@ class AIAgent(
         from agent.turn_finalizer import _clone_background_review_messages
         kwargs = dict(messages_snapshot=_clone_background_review_messages(messages_snapshot),
                       review_memory=review_memory, review_skills=review_skills, focus=focus, task_cfg=task_cfg,
-                      explicit=explicit)
+                      explicit=explicit, review_since=review_since)
         if focus is None and not explicit and _review_should_defer(self, task_cfg):
             from agent.review_idle_queue import QUEUE
             QUEUE.enqueue(self, _review_queue_key(self), kwargs)
@@ -815,7 +823,7 @@ class AIAgent(
     def _spawn_background_review_now(self, messages_snapshot: List[Dict], review_memory: bool = False,
                                      review_skills: bool = False, focus: Optional[str] = None,
                                      task_cfg: Optional[Dict[str, Any]] = None, _requeue_attempts: int = 0,
-                                     explicit: bool = False) -> None:
+                                     explicit: bool = False, review_since: int = 0) -> None:
         """Spawn the background memory/skill review thread.
 
         ``threading.Thread`` is constructed here so tests patching ``run_agent.threading.Thread`` keep working.
@@ -836,6 +844,7 @@ class AIAgent(
             target, _prompt = spawn_background_review_thread(
                 self, messages_snapshot, review_memory=review_memory, review_skills=review_skills,
                 focus=focus, task_cfg=task_cfg, review_run=review_run, explicit=explicit,
+                review_since=review_since,
             )
             if review_memory:
                 self._memory_review_pending = False  # this review covers the one that came due
@@ -845,7 +854,7 @@ class AIAgent(
                 self._maybe_requeue_preempted_review(review_run, dict(
                     messages_snapshot=messages_snapshot, review_memory=review_memory, review_skills=review_skills,
                     focus=focus, task_cfg=task_cfg, _requeue_attempts=_requeue_attempts + 1,
-                    explicit=explicit))
+                    explicit=explicit, review_since=review_since))
 
             # Carry the active profile into the review thread so MEMORY.md / skill review writes land in the
             # right profile.

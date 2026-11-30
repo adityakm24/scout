@@ -785,7 +785,7 @@ def _get_aux_model_for_provider(provider_id: str, *, prefer_fast: bool = False) 
 _API_KEY_PROVIDER_AUX_MODELS_FALLBACK: Dict[str, str] = {
     "gemini": "gemini-3.6-flash", "zai": "glm-4.5-flash", "kimi-coding": "kimi-k2-turbo-preview",
     "stepfun": "step-3.5-flash", "kimi-coding-cn": "kimi-k2-turbo-preview",
-    "gmi": "google/gemini-3.1-flash-lite-preview", "anthropic": "claude-haiku-4-5-20251001",
+    "gmi": "google/gemini-3.1-flash-lite-preview", "anthropic": "claude-haiku-5-5",
     "ai-gateway": "google/gemini-3-flash", "opencode-zen": "gemini-3-flash", "opencode-go": "glm-5",
     "kilocode": "google/gemini-3.6-flash", "ollama-cloud": "nemotron-3-nano:30b",
     "tencent-tokenhub": "hy4-preview", "tencent-tokenplan": "hy4-preview",
@@ -1640,6 +1640,26 @@ def _translate_anthropic_response_format(anthropic_kwargs: Dict[str, Any], respo
     output_config["format"] = {"type": "json_schema", "schema": schema}
 
 
+def _anthropic_usage_as_chat(raw: Any) -> Optional[SimpleNamespace]:
+    """Anthropic ``usage`` in the OpenAI chat shape the aux callers read (``prompt_tokens`` counts
+    cache reads and writes, as OpenAI's does), keeping the Anthropic fields (cache buckets, 1h
+    writes, ``server_tool_use``, ``iterations``, ``speed``, ``inference_geo``) so accounting can
+    price it on either usage shape. Dropping the cache buckets billed every cache hit as nothing."""
+    if not raw:
+        return None
+    from agent.usage_pricing import _raw_usage_dict
+    fields = _raw_usage_dict(raw) or {}
+    uncached = int(fields.get("input_tokens") or 0)
+    cache_read = int(fields.get("cache_read_input_tokens") or 0)
+    cache_write = int(fields.get("cache_creation_input_tokens") or 0)
+    output = int(fields.get("output_tokens") or 0)
+    prompt = uncached + cache_read + cache_write
+    return SimpleNamespace(**{
+        **fields, "prompt_tokens": prompt, "completion_tokens": output, "total_tokens": prompt + output,
+        "prompt_tokens_details": {"cached_tokens": cache_read, "cache_write_tokens": cache_write},
+    })
+
+
 class _AnthropicCompletionsAdapter:
     """OpenAI-client-compatible adapter for Anthropic Messages API."""
 
@@ -1729,14 +1749,7 @@ class _AnthropicCompletionsAdapter:
             on_stream_event=(_anthropic_aux_stream_event_hook() if _aux_progress_active() else None),
         )
         _nr = get_transport("anthropic_messages").normalize_response(response, strip_tool_prefix=self._is_oauth)
-        usage = None
-        if hasattr(response, "usage") and response.usage:
-            prompt_tokens = getattr(response.usage, "input_tokens", 0) or 0
-            completion_tokens = getattr(response.usage, "output_tokens", 0) or 0
-            usage = SimpleNamespace(
-                prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
-                total_tokens=getattr(response.usage, "total_tokens", 0) or (prompt_tokens + completion_tokens),
-            )
+        usage = _anthropic_usage_as_chat(getattr(response, "usage", None))
         # ToolCall already duck-types as OpenAI shape via properties.
         choice = SimpleNamespace(
             index=0,
@@ -2336,6 +2349,8 @@ def _relay_auxiliary_metadata(
         return None
     attempt_count = int(context.get("attempt_count") or 0)
     context["attempt_count"] = attempt_count + 1
+    if provider:
+        context["attempt_provider"] = str(provider)
     provider_name = str(provider or context.get("provider") or "auxiliary")
     model_name = str(context.get("model") or "unknown")
     return provider_name, model_name, {
@@ -2345,6 +2360,12 @@ def _relay_auxiliary_metadata(
         "retry_count": attempt_count,
         "auxiliary_task": str(context["task"]),
     }
+
+
+def _relay_attempt_provider() -> Optional[str]:
+    """Provider of the current auxiliary call's latest physical attempt, if one named it."""
+    context = _RELAY_AUX_CALL_CONTEXT.get()
+    return (context or {}).get("attempt_provider") or None
 
 
 def _relay_sync_completion(
@@ -2797,7 +2818,7 @@ def _try_anthropic(explicit_api_key: Optional[Union[str, Callable[[], str]]] = N
         base_url = override_url
     from agent.anthropic_credentials import _is_oauth_token
     is_oauth = _is_oauth_token(token)
-    model = _get_aux_model_for_provider("anthropic") or "claude-haiku-4-5-20251001"
+    model = _get_aux_model_for_provider("anthropic") or "claude-haiku-5-5"
     if _aux_probe_active():
         # Probe: token + adapter import resolved; skip real client construction.
         return _AuxProbeClientStub(api_key="", base_url=base_url), model
@@ -4267,6 +4288,11 @@ def _main_route_target(runtime: Dict[str, Any], task: Optional[str]) -> Tuple[st
             logger.debug("Auxiliary task %s: preferring fast model %s over main model %s",
                          task, fast_model, main_model)
             main_model = fast_model
+    # Unpinned side work on a Claude main route runs on the provider's cheap helper (Haiku).
+    from agent.auxiliary_client_cheap_default import helper_model_for_task
+    helper = helper_model_for_task(main_provider, main_model, task, _get_auxiliary_task_config(task or ""))
+    if helper:
+        main_model = helper
     # MoA virtual provider: the preset name is not a wire model; run aux on the aggregator and drop
     # the facade's "moa://local" base_url / placeholder key so it uses its own credentials.
     if main_provider == "moa":
@@ -5275,7 +5301,9 @@ def _vision_main_provider_client(
     # A provider vision default (static override or catalog discovery) is a *known* multimodal
     # model; the pinned chat model usually isn't, so only fall back to it when no default exists.
     provider_vision_default = _resolve_provider_vision_default(main_provider)
-    vision_model = provider_vision_default or main_model
+    from agent.auxiliary_client_cheap_default import helper_model_for_task
+    vision_model = (provider_vision_default or helper_model_for_task(
+        main_provider, main_model, "vision", _get_auxiliary_task_config("vision")) or main_model)
     if main_provider in _PROVIDERS_WITHOUT_VISION:  # endpoint rejects image input entirely
         logger.debug("Vision auto-detect: skipping main provider %s (no vision support) — falling through to aggregator chain", main_provider)
         return None, None
@@ -6356,7 +6384,9 @@ def _validate_llm_response(
     if response is None:
         raise RuntimeError(f"Auxiliary {task or 'call'}: LLM returned None response")
     from agent.aux_accounting import record_aux_usage
-    record_aux_usage(response, task, provider=provider, base_url=base_url)
+    # Retries, recovery rungs and fallbacks validate without route hints; the relay context knows
+    # which provider the physical attempt went to, so the row is still priced.
+    record_aux_usage(response, task, provider=provider or _relay_attempt_provider(), base_url=base_url)
     # Adapter SimpleNamespace responses are fine — they have .choices[0].message.
     try:
         choices = response.choices

@@ -61,10 +61,10 @@ def _first_env(*names: str) -> str:
 
 
 def _is_oauth_token(key: str) -> bool:
-    """True for Anthropic OAuth/setup tokens (sk-ant-*, eyJ JWTs, cc-); False for sk-ant-api* Console keys."""
-    if not key or key.startswith("sk-ant-api"):
-        return False
-    return key.startswith(("sk-ant-", "eyJ", "cc-"))
+    """True for Anthropic OAuth/setup tokens (sk-ant-oat*, eyJ JWTs, cc-). Every other sk-ant- key is a
+    Console API key, whatever its version segment: sending one with the Claude Code identity makes
+    Anthropic answer "credit balance is too low" although the account has credits."""
+    return bool(key) and key.startswith(("sk-ant-oat", "eyJ", "cc-"))
 
 
 def anthropic_route_is_oauth(base_url: Any, credential: Any, *, provider: Optional[str] = None) -> bool:

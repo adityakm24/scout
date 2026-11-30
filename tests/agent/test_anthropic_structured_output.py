@@ -111,10 +111,8 @@ def test_response_format_merges_with_adaptive_thinking_effort():
         "effort": "high",
         "format": {"type": "json_schema", "schema": schema},
     }
-    assert api_kwargs["thinking"] == {
-        "type": "adaptive",
-        "display": "summarized",
-    }
+    assert api_kwargs["thinking"]["type"] == "adaptive"
+    assert api_kwargs["thinking"]["display"] == "summarized"
     _assert_no_raw_response_format(api_kwargs)
 
 

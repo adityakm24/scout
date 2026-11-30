@@ -32,6 +32,7 @@ _IMPORT_MESSAGE_TEXT_FIELDS = (
 )
 _IMPORT_MESSAGE_JSON_FIELDS = (
     "reasoning_details", "codex_reasoning_items", "codex_message_items", "absorbed_message_uids", "tool_call_uids",
+    "anthropic_server_blocks",
 )
 _IMPORT_SESSION_INSERT_SQL = """INSERT INTO sessions (
                            id, source, user_id, model, model_config, system_prompt,

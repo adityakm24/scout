@@ -1392,6 +1392,9 @@ def _consume_ephemeral_max_output(agent):
 
 
 def _build_anthropic_kwargs(agent, api_messages, tools_for_api, reasoning_config, request_overrides):
+    from agent.anthropic_context_management import anthropic_context_management
+    from agent.tool_disclosure import request_tools
+    tools_for_api, tool_search = request_tools(agent, tools_for_api)
     ctx_len = getattr(agent, "context_compressor", None)
     ephemeral_out = _consume_ephemeral_max_output(agent)
     return agent._get_transport().build_kwargs(model=agent.model,
@@ -1402,7 +1405,8 @@ def _build_anthropic_kwargs(agent, api_messages, tools_for_api, reasoning_config
         context_length=ctx_len.context_length if ctx_len else None,
         base_url=getattr(agent, "_anthropic_base_url", None),
         fast_mode=request_overrides.get("speed") == "fast",
-        drop_context_1m_beta=bool(getattr(agent, "_oauth_1m_beta_disabled", False)))
+        drop_context_1m_beta=bool(getattr(agent, "_oauth_1m_beta_disabled", False)),
+        context_management=anthropic_context_management(agent, api_messages), tool_search=tool_search)
 
 
 def _build_bedrock_kwargs(agent, api_messages, tools_for_api):
@@ -1707,10 +1711,14 @@ def build_assistant_message(agent, assistant_message, finish_reason: str) -> dic
     # (reconstruction reorders signed blocks -> HTTP 400); codex_* items are
     # the encrypted reasoning / exact message items Responses prefix caching
     # needs.
-    for attr in ("anthropic_content_blocks", "bedrock_content_blocks", "codex_reasoning_items", "codex_message_items"):
+    for attr in ("anthropic_content_blocks", "anthropic_server_blocks", "bedrock_content_blocks",
+                 "codex_reasoning_items", "codex_message_items"):
         value = getattr(assistant_message, attr, None)
         if value:
             msg[attr] = value
+            if attr == "anthropic_content_blocks":
+                from agent.anthropic_context_management import note_compaction_capture
+                note_compaction_capture(agent, value)
             if attr == "codex_reasoning_items":
                 from agent.codex_responses_adapter import (
                     has_replayable_native_compaction_checkpoint,
@@ -3497,9 +3505,12 @@ class _StreamingCall(StreamingWaitMonitor):
                 base_final_message = raw_stream.get_final_message()
                 # The SDK snapshot keeps only stop_reason/stop_sequence from message_delta; the
                 # refusal's stop_details (category/explanation) survives only in our accumulator.
-                _stop_details = accumulator.finalize().get("stop_details")
+                _assembled = accumulator.finalize()
+                _stop_details = _assembled.get("stop_details")
                 if _stop_details is not None and getattr(base_final_message, "stop_details", None) is None:
                     base_final_message.stop_details = _stop_details
+                from agent.anthropic_context_management import restore_streamed_compaction
+                restore_streamed_compaction(base_final_message, _assembled)
         finally:
             try:
                 self._close_managed_stream()

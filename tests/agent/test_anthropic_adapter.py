@@ -28,6 +28,10 @@ class TestIsOAuthToken:
     def test_api_key(self):
         assert _is_oauth_token("sk-ant-api03-abcdef1234567890") is False
 
+    def test_console_keys_in_any_format_are_not_oauth(self):
+        """A Console key is sent as x-api-key with no Claude Code identity, whatever its prefix version."""
+        assert _is_oauth_token("sk-ant-key05-abcdef1234567890") is False
+
 
 def test_missing_sdk_error_reports_why_the_lazy_install_did_not_land(monkeypatch):
     """A completed install that needs a restart must not tell the user to install it again."""
@@ -951,7 +955,7 @@ class TestBuildAnthropicKwargs:
         )
         # Adaptive thinking + display="summarized" keeps reasoning text
         # populated in the response stream (Opus 4.7 default is "omitted").
-        assert kwargs["thinking"] == {"type": "adaptive", "display": "summarized"}
+        assert (kwargs["thinking"]["type"], kwargs["thinking"]["display"]) == ("adaptive", "summarized")
         assert kwargs["output_config"] == {"effort": "high"}
         assert "budget_tokens" not in kwargs["thinking"]
         assert "temperature" not in kwargs
@@ -1854,3 +1858,28 @@ def test_unsupported_inline_image_subtype_downgrades_to_text_for_anthropic(monke
     assert blocks[0]["source"] == {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}
     assert "image/svg+xml" in blocks[1]["text"]
     assert blocks[2]["source"]["media_type"] == "image/jpeg"
+
+
+def test_replayed_thinking_is_dropped_not_rejected_when_the_prefix_changed():
+    """A signed thinking block replayed after earlier turns were rewritten (screenshot eviction) is
+    dropped by Anthropic instead of failing the request; the Browser Agent died on every step
+    without this. Endpoints that are not Anthropic's own never get the setting."""
+    messages = [
+        {"role": "user", "content": "find the price"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "tc_1", "function": {"name": "t", "arguments": "{}"}}],
+         "reasoning_details": [{"type": "thinking", "thinking": "Look it up.", "signature": "sig_1"}]},
+        {"role": "tool", "tool_call_id": "tc_1", "content": "page"},
+    ]
+
+    def build(base_url, reasoning_config=None):
+        return build_anthropic_kwargs(model="claude-opus-5-5", messages=messages, tools=None, max_tokens=1024,
+                                      reasoning_config=reasoning_config, base_url=base_url)
+
+    for reasoning in (None, {"enabled": True, "effort": "medium"}):
+        native = build("https://api.anthropic.com", reasoning)
+        assert native["thinking"]["block_binding"] == {"prefix_mismatch_behavior": "drop_block"}
+        assert native["thinking"]["type"] in ("adaptive", "enabled")
+        assert "thinking-binding-controls-2026-08-01" in native["extra_headers"]["anthropic-beta"]
+
+    third_party = build("https://api.minimax.io/anthropic")
+    assert "block_binding" not in (third_party.get("thinking") or {})

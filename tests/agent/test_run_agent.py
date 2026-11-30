@@ -6679,7 +6679,7 @@ class TestOAuthFlagAfterCredentialRefresh:
 
         with (
             patch("agent.anthropic_credentials.resolve_anthropic_token",
-                  return_value="sk-ant-setup-oauth-token"),
+                  return_value="sk-ant-oat01-setup-oauth-token"),
             patch("agent.anthropic_adapter.build_anthropic_client",
                   return_value=MagicMock()),
         ):
@@ -6719,7 +6719,7 @@ class TestFallbackSetsOAuthFlag:
 
         mock_client = MagicMock()
         mock_client.base_url = "https://api.anthropic.com/v1"
-        mock_client.api_key = "sk-ant-setup-oauth-token"
+        mock_client.api_key = "sk-ant-oat01-setup-oauth-token"
 
         with (
             patch("agent.auxiliary_client.resolve_provider_client",

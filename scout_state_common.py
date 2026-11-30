@@ -456,7 +456,8 @@ CREATE TABLE IF NOT EXISTS messages (
     message_uid TEXT,
     absorbed_message_uids TEXT,
     tool_call_uids TEXT,
-    tool_call_uid TEXT
+    tool_call_uid TEXT,
+    anthropic_server_blocks TEXT
 );
 
 CREATE TABLE IF NOT EXISTS session_model_usage (
@@ -478,6 +479,7 @@ CREATE TABLE IF NOT EXISTS session_model_usage (
     cost_source TEXT,
     first_seen REAL,
     last_seen REAL,
+    web_search_requests INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (session_id, model, billing_provider, billing_base_url, billing_mode, task)
 );
 

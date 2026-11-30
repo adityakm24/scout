@@ -311,9 +311,39 @@ def _replay_image(b: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return {"type": "image", "source": src} if isinstance(src, dict) else None
 
 
+def _replay_compaction(b: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    # A null summary is a failed compaction the server treats as a no-op: nothing to replay.
+    summary = b.get("content")
+    return {"type": "compaction", "content": summary} if isinstance(summary, str) and summary else None
+
+
+def _replay_server_tool_use(b: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    if not (b.get("id") and b.get("name")):
+        return None
+    return {"type": "server_tool_use", "id": b["id"], "name": b["name"],
+            "input": b["input"] if isinstance(b.get("input"), dict) else {}}
+
+
+def _replay_tool_search_result(b: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    # Input schema: a search result (tool references) or an error code; output-only fields
+    # (``error_message``) are dropped.
+    content = b.get("content") if isinstance(b.get("content"), dict) else {}
+    if content.get("type") == "tool_search_tool_search_result":
+        refs = [{"type": "tool_reference", "tool_name": r["tool_name"]} for r in content.get("tool_references") or ()
+                if isinstance(r, dict) and r.get("tool_name")]
+        content = {"type": "tool_search_tool_search_result", "tool_references": refs}
+    elif content.get("type") == "tool_search_tool_result_error" and content.get("error_code"):
+        content = {"type": "tool_search_tool_result_error", "error_code": content["error_code"]}
+    else:
+        return None
+    return {"type": "tool_search_tool_result", "tool_use_id": b.get("tool_use_id", ""), "content": content} \
+        if b.get("tool_use_id") else None
+
+
 _REPLAY_SANITIZERS = {
     "text": _replay_text, "thinking": _replay_thinking, "redacted_thinking": _replay_redacted_thinking,
-    "tool_use": _replay_tool_use, "image": _replay_image,
+    "tool_use": _replay_tool_use, "image": _replay_image, "compaction": _replay_compaction,
+    "server_tool_use": _replay_server_tool_use, "tool_search_tool_result": _replay_tool_search_result,
 }
 
 
@@ -422,6 +452,10 @@ def _convert_assistant_message(m: Dict[str, Any]) -> Dict[str, Any]:
     # Empty assistant content is rejected. Fall back ONLY to the placeholder, never to raw
     # ``content`` — that is the unfiltered blank payload just removed. Markers are applied after
     # the fallback so one from a sole dropped blank block lands on the placeholder.
+    # A turn reloaded from state.db has no ordered blocks; its durable server blocks (compaction
+    # summary, tool-search call/result) are spliced back so loaded tools and the summary survive.
+    from agent.anthropic_server_blocks import splice_server_blocks
+    blocks = splice_server_blocks(blocks, m.get("anthropic_server_blocks"))
     effective = blocks or [_text_block(_EMPTY_TEXT_PLACEHOLDER)]
     _apply_assistant_cache_control_to_last_cacheable_block(effective, relocated_cc)
     _apply_assistant_cache_control_to_last_cacheable_block(effective, m.get("cache_control"))

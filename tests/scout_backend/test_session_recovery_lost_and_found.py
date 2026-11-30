@@ -383,7 +383,7 @@ def _make_synthetic_lost_and_found(
     # The floor guards against accidentally reading an empty/old schema.
     current_width = len(sessions_columns)
     assert current_width >= 55
-    assert len(usage_columns) == 18
+    assert len(usage_columns) >= 18
 
     max_fields = current_width
     conn = sqlite3.connect(str(path), isolation_level=None)
@@ -442,7 +442,7 @@ def _make_synthetic_lost_and_found(
                 [row.get(column) for column in messages_columns[:23]],
             )
 
-        # session_model_usage: 18 columns, orphaned session id on purpose.
+        # session_model_usage: the live width, orphaned session id on purpose.
         usage = {
             "session_id": "20261212_121212_eee005",
             "model": "test/model",
@@ -460,8 +460,9 @@ def _make_synthetic_lost_and_found(
             "actual_cost_usd": 0.01,
             "first_seen": 1_754_000_000.0,
             "last_seen": 1_754_000_500.0,
+            "web_search_requests": 0,
         }
-        insert(18, 200, [usage.get(column) for column in usage_columns])
+        insert(len(usage_columns), 200, [usage.get(column) for column in usage_columns])
 
         # Junk that must NOT be classified into canonical tables.
         insert(3, 300, ["random", "noise", 42])

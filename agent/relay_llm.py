@@ -581,7 +581,10 @@ class ManagedLlmStream(Iterator[Any]):
 stream = ManagedLlmStream
 
 
-_ANTHROPIC_APPEND_DELTAS = {"text_delta": "text", "thinking_delta": "thinking", "signature_delta": "signature"}
+_ANTHROPIC_APPEND_DELTAS = {
+    "text_delta": "text", "thinking_delta": "thinking", "signature_delta": "signature",
+    "compaction_delta": "content",  # server-side compaction summary (one delta)
+}
 
 
 class AnthropicStreamAccumulator:

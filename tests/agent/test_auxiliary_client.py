@@ -2809,7 +2809,7 @@ class TestAnthropicAuxiliaryReasoningTranslation:
             _reasoning_config={"enabled": True, "effort": "medium"},
         )
 
-        assert captured["thinking"] == {"type": "adaptive", "display": "summarized"}
+        assert (captured["thinking"]["type"], captured["thinking"]["display"]) == ("adaptive", "summarized")
         assert captured["output_config"] == {"effort": "medium"}
         assert "extra_body" not in captured
 

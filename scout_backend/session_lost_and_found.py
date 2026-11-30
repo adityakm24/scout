@@ -14,7 +14,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
-from scout_backend.session_schema_history import SCHEMA_HISTORY, reachable_physical_layouts
+from scout_backend.session_schema_history import SCHEMA_HISTORY, declared_snapshots, reachable_physical_layouts
 
 from scout_state_ids import SESSION_ID_PATTERN  # timestamp prefix: strongest sentinel for schema-less rows
 from scout_backend.session_recovery import (
@@ -38,7 +38,9 @@ KNOWN_SOURCES = frozenset({
 # declares several mid-definition (#101409). Cells are mapped by name through the layout
 # ``infer_physical_layouts`` recovers, never zipped onto declared order.
 SESSIONS_LEGACY_MINIMAL_NFIELD = 14
-SESSION_MODEL_USAGE_NFIELD = 18
+# Every session_model_usage width since ``task`` joined the key (earlier layouts are not salvaged).
+SESSION_MODEL_USAGE_NFIELDS = frozenset(
+    len(snapshot) for snapshot in declared_snapshots("session_model_usage") if "task" in snapshot)
 
 # Per-table cells whose salvaged value must look like what the column name
 # says. On stores created at the original schema these sit in the shared
@@ -317,7 +319,7 @@ def classify_lost_and_found_row(nfield: int, cells: tuple[Any, ...]) -> Optional
     if not _is_session_id(cells[0] if cells else None):
         return None
     second = cells[1] if len(cells) > 1 else None
-    if nfield == SESSION_MODEL_USAGE_NFIELD:  # session id first, model string second
+    if nfield in SESSION_MODEL_USAGE_NFIELDS:  # session id first, model string second
         return "session_model_usage" if isinstance(second, str) and second else None
     # Any historical sessions width: session id first + recognizable source second (every sessions
     # layout ever shipped has at least the 14 original columns).
@@ -451,7 +453,7 @@ _TEXT_SHAPE_RULES: dict[str, dict[str, Callable[[str], bool]]] = {
     "messages": {
         **dict.fromkeys(("effect_disposition", "finish_reason", "display_kind"), _is_token),
         **dict.fromkeys(("tool_calls", "reasoning_details", "codex_reasoning_items", "codex_message_items",
-                         "api_content", "display_metadata"), _blank_or(_is_json_start)),
+                         "api_content", "display_metadata", "anthropic_server_blocks"), _blank_or(_is_json_start)),
     },
     "session_model_usage": {
         "billing_base_url": _blank_or(_is_url),

@@ -69,6 +69,11 @@ class CanonicalUsage:
     cache_write_tokens: int = 0
     reasoning_tokens: int = 0
     request_count: int = 1
+    # Subset of ``cache_write_tokens`` written to the 1-hour cache (Anthropic bills it at 2x input,
+    # the 5-minute tier at 1.25x).
+    cache_write_1h_tokens: int = 0
+    # Anthropic server web searches (``usage.server_tool_use.web_search_requests``), billed per use.
+    web_search_requests: int = 0
     raw_usage: Optional[dict[str, Any]] = None
 
     @property
@@ -194,6 +199,18 @@ _SNAPSHOTS: tuple[tuple[str, Optional[str], str, dict], ...] = (
         "claude-opus-5": _OPUS,
         "claude-opus-5-5": ("4.00", "20.00", "0.20", "5.00"),
     }),
+    # Sonnet 5.5 keeps Sonnet 5's $2/$10 but its cache hits are 0.05x input.
+    ("anthropic", _ANTHROPIC_URL, "anthropic-pricing-2026-11", {
+        "claude-sonnet-5-5": ("2.00", "10.00", "0.10", "2.50"),
+        # Fable 5.2 / 5.1 cache hits are 0.025x input; Fable 5 keeps the standard 0.1x.
+        "claude-fable-5-2": ("8.00", "40.00", "0.20", "10.00"),
+        ("claude-fable-5-1", "claude-fable-5.1"): ("10.00", "50.00", "0.25", "12.50"),
+        "claude-fable-5": ("10.00", "50.00", "1.00", "12.50"),
+        # Dated snapshot ids the picker offers for the 4.5 generation.
+        "claude-opus-4-5-20251101": _OPUS,
+        "claude-sonnet-4-5-20250929": _SONNET,
+        "claude-haiku-4-5-20251001": ("1.00", "5.00", "0.10", "1.25"),
+    }),
     ("openai", "https://openai.com/api/pricing/", "openai-pricing-2026-03-16", {
         "gpt-4o": ("2.50", "10.00", "1.25"), "gpt-4o-mini": ("0.15", "0.60", "0.075"),
         "gpt-4.1": ("2.00", "8.00", "0.50"), "gpt-4.1-mini": ("0.40", "1.60", "0.10"),
@@ -300,6 +317,15 @@ _OFFICIAL_DOCS_PRICING[("google", "gemini-2.5-pro")] = _snap(
     "1.25", "10.00", "0.125", url=_GOOGLE_URL, version="google-pricing-2026-07-07",
     tier_threshold_tokens=200_000, input_cost_per_million_above=Decimal("2.50"),
     output_cost_per_million_above=Decimal("15.00"),
+)
+# Haiku 5.5 is priced per prompt size: $0.10/$0.50 up to 100K prompt tokens, $0.50/$2.50 above
+# (the whole request, like Gemini Pro's tier). Cache rates follow the standard 0.1x read /
+# 1.25x write multipliers on each tier's input rate.
+_OFFICIAL_DOCS_PRICING[("anthropic", "claude-haiku-5-5")] = _snap(
+    "0.10", "0.50", "0.01", "0.125", url=_ANTHROPIC_URL, version="anthropic-pricing-2026-11",
+    tier_threshold_tokens=100_000, input_cost_per_million_above=Decimal("0.50"),
+    output_cost_per_million_above=Decimal("2.50"), cache_read_cost_per_million_above=Decimal("0.05"),
+    cache_write_cost_per_million_above=Decimal("0.625"),
 )
 # Anthropic fast mode (``speed: "fast"``): a premium on the whole context window, with the
 # prompt-caching multipliers applied on top. Selected per response by ``usage.speed``.
@@ -621,12 +647,56 @@ def normalize_usage(
     return CanonicalUsage(
         input_tokens=input_tokens, output_tokens=output_tokens, cache_read_tokens=cache_read_tokens,
         cache_write_tokens=cache_write_tokens, reasoning_tokens=reasoning_tokens,
-        raw_usage=dict(u) if isinstance(u, dict) else (u.model_dump() if callable(getattr(u, 'model_dump', None)) else None),
+        cache_write_1h_tokens=min(cache_write_tokens, _usage_field(u, "cache_creation", "ephemeral_1h_input_tokens")),
+        web_search_requests=_usage_field(u, "server_tool_use", "web_search_requests"),
+        raw_usage=_raw_usage_dict(u),
     )
+
+
+def _raw_usage_dict(u: Any) -> Optional[dict[str, Any]]:
+    """Plain-dict copy of a provider usage object (dict, pydantic model, or adapter namespace) —
+    the per-response detail pricing reads (``iterations``, ``speed``, ``inference_geo``)."""
+    if isinstance(u, dict):
+        return dict(u)
+    if callable(getattr(u, "model_dump", None)):
+        return u.model_dump()
+    attrs = getattr(u, "__dict__", None)
+    return {k: v for k, v in attrs.items() if not k.startswith("_")} if isinstance(attrs, dict) else None
 
 
 def _unknown_cost(source: CostSource, *notes: str) -> CostResult:
     return CostResult(amount_usd=None, status="unknown", source=source, label="n/a", notes=notes)
+
+
+def _token_amount(entry: PricingEntry, usage: CanonicalUsage) -> tuple[Decimal, Optional[tuple[str, ...]]]:
+    """USD for one sampling iteration's token buckets: ``(amount, None)``, or ``(0, notes)`` when a
+    bucket that has tokens has no rate. A whole-request context tier (Gemini Pro >200k, Haiku 5.5
+    >100k prompt tokens — uncached input + cache reads + cache writes) swaps in the ``*_above``
+    rates for the entire request; None falls back. 1-hour cache writes bill at 2x the input rate."""
+    above = entry.tier_threshold_tokens is not None and usage.prompt_tokens > entry.tier_threshold_tokens
+
+    def rate(base: Optional[Decimal], high: Optional[Decimal]) -> Optional[Decimal]:
+        return high if above and high is not None else base
+
+    input_rate = rate(entry.input_cost_per_million, entry.input_cost_per_million_above)
+    one_hour = min(usage.cache_write_1h_tokens, usage.cache_write_tokens)
+    amount = _ZERO
+    for tokens, token_rate, note in (
+        (usage.input_tokens, input_rate, ()),
+        (usage.output_tokens, rate(entry.output_cost_per_million, entry.output_cost_per_million_above), ()),
+        (usage.cache_read_tokens, rate(entry.cache_read_cost_per_million, entry.cache_read_cost_per_million_above),
+         ("cache-read pricing unavailable for route",)),
+        (usage.cache_write_tokens - one_hour,
+         rate(entry.cache_write_cost_per_million, entry.cache_write_cost_per_million_above),
+         ("cache-write pricing unavailable for route",)),
+        (one_hour, None if input_rate is None else input_rate * 2, ("cache-write pricing unavailable for route",)),
+    ):
+        if token_rate is None:
+            if tokens:
+                return _ZERO, note
+            continue
+        amount += Decimal(tokens) * token_rate / _ONE_MILLION
+    return amount, None
 
 
 def estimate_usage_cost(
@@ -653,25 +723,14 @@ def estimate_usage_cost(
     if not entry:
         return _unknown_cost("none")
 
-    # Whole-request context tier (e.g. Gemini Pro >200k prompts): above the
-    # threshold the *_above rates apply to the entire request; None falls back.
-    above = entry.tier_threshold_tokens is not None and usage.prompt_tokens > entry.tier_threshold_tokens
-    amount = _ZERO
-    for tokens, rate, rate_above, note in (
-        (usage.input_tokens, entry.input_cost_per_million, entry.input_cost_per_million_above, ()),
-        (usage.output_tokens, entry.output_cost_per_million, entry.output_cost_per_million_above, ()),
-        (usage.cache_read_tokens, entry.cache_read_cost_per_million, entry.cache_read_cost_per_million_above,
-         ("cache-read pricing unavailable for route",)),
-        (usage.cache_write_tokens, entry.cache_write_cost_per_million, entry.cache_write_cost_per_million_above,
-         ("cache-write pricing unavailable for route",)),
-    ):
-        if above and rate_above is not None:
-            rate = rate_above
-        if rate is None:
-            if tokens:
-                return _unknown_cost(entry.source, *note)
-            continue
-        amount += Decimal(tokens) * rate / _ONE_MILLION
+    amount, missing = _token_amount(entry, usage)
+    if missing is not None:
+        return _unknown_cost(entry.source, *missing)
+    if route.provider == "anthropic":
+        from agent.usage_pricing_anthropic import anthropic_billing_adjustments
+        amount, missing = anthropic_billing_adjustments(amount, entry, usage, _token_amount)
+        if missing is not None:
+            return _unknown_cost(entry.source, *missing)
     if entry.request_cost is not None and usage.request_count:
         amount += Decimal(usage.request_count) * entry.request_cost
 

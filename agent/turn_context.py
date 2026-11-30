@@ -513,10 +513,11 @@ def _publish_runtime_main(agent: Any) -> None:
         )
 
 
-def _refresh_mcp_tools_between_turns(agent: Any) -> None:
+def _refresh_mcp_tools_between_turns(agent: Any, conversation_history: Optional[List[Any]] = None) -> None:
     """Late-connecting MCP servers land in THIS turn's snapshot, before the first API
-    call assembles ``tools=``. ``preserve_prefix`` keeps the tool array append-only so a
-    flapping ``check_fn`` can't fork the cache."""
+    call assembles ``tools=``. ``preserve_prefix`` keeps the tool array stable so a
+    flapping ``check_fn`` can't fork the cache; once the conversation has sent a request
+    (history, or a call this process made) new tools wait for the next session."""
     try:
         # An authorization that committed after its connection card closed: same import-cost gate,
         # the module is loaded only in a process that ran a connection operation.
@@ -529,7 +530,8 @@ def _refresh_mcp_tools_between_turns(agent: Any) -> None:
             from tools.mcp_tool_discovery import has_registered_mcp_tools
             from tools.mcp_tool_agent import refresh_agent_mcp_tools
             if has_registered_mcp_tools():
-                refresh_agent_mcp_tools(agent, quiet_mode=True, preserve_prefix=True)
+                started = bool(conversation_history) or int(getattr(agent, "_api_call_count", 0) or 0) > 0
+                refresh_agent_mcp_tools(agent, quiet_mode=True, preserve_prefix=True, freeze_new_tools=started)
     except Exception:
         logger.debug("between-turns MCP tool refresh skipped", exc_info=True)
 
@@ -1064,7 +1066,7 @@ def build_turn_context(
     set_review_attended(getattr(agent, "_review_attended", False))
     agent._restore_primary_runtime()
     _publish_runtime_main(agent)
-    _refresh_mcp_tools_between_turns(agent)
+    _refresh_mcp_tools_between_turns(agent, conversation_history)
 
     if isinstance(user_message, str):
         user_message = sanitize_surrogates(user_message)
@@ -1129,14 +1131,14 @@ def build_turn_context(
         restore_or_build_system_prompt(agent, system_message, conversation_history)
     active_system_prompt = agent._cached_system_prompt
 
-    # Bot Mode DM tool — injected ONLY into a bot's canonical "Bot Chat" session (same
-    # gate as the protocol section); gate is session-stable, so cache-safe.
+    # Bot Mode tools (message_agent, send_to_user_dm) — injected ONLY into a bot's canonical
+    # "Bot Chat" session or its group member sessions; the gate is session-stable, so cache-safe.
     try:
-        from tools.bot_mode_dm import ensure_message_agent_tool
+        from tools.bot_mode_dm import ensure_bot_mode_tools
 
-        ensure_message_agent_tool(agent)
+        ensure_bot_mode_tools(agent)
     except Exception:
-        logger.debug("message_agent injection skipped", exc_info=True)
+        logger.debug("Bot Mode tool injection skipped", exc_info=True)
 
     _ensure_session_row(agent, pending_cli_message)
 
@@ -1162,6 +1164,8 @@ def build_turn_context(
     conversation_history = compaction.conversation_history
     current_turn_user_idx = compaction.current_turn_user_idx
 
+    from agent.turn_taint import begin_turn
+    begin_turn(getattr(agent, "session_id", ""), original_user_message, turn_author)
     plugin_user_context = _collect_pre_llm_call_context(
         agent, effective_task_id=effective_task_id, turn_id=turn_id,
         original_user_message=original_user_message, messages=messages,

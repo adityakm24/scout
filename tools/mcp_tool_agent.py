@@ -62,7 +62,8 @@ def _drop_side_agent_tools(agent, new_defs: list, new_names: set) -> tuple:
 
 def _publish_tool_snapshot(
     agent, new_defs: list, new_names: set, *, snapshot_generation: int,
-    staged_engine_names: set, content_aware: bool, prefix_registered: Optional[set]) -> Optional[set]:
+    staged_engine_names: set, content_aware: bool, prefix_registered: Optional[set],
+    freeze_new_tools: bool = False) -> Optional[set]:
     """Single atomic read-diff-publish under ``_agent_tools_lock`` so ``added`` matches what
     was published and a stale (older-generation) rebuild can't overwrite a newer one. Returns
     the added names, or None when nothing was published (unchanged, or a newer snapshot won)."""
@@ -75,7 +76,8 @@ def _publish_tool_snapshot(
         current_defs = _agent_tool_defs(agent)
         current = {_def_name(t) for t in current_defs}
         if prefix_registered is not None:
-            new_defs, new_names = _merge_preserving_prefix(current_defs, new_defs, prefix_registered)
+            new_defs, new_names = _merge_preserving_prefix(
+                current_defs, new_defs, prefix_registered, freeze_new_tools=freeze_new_tools)
         new_defs, new_names = _drop_side_agent_tools(agent, new_defs, new_names)
         # Record the generation even when unchanged so an in-flight older caller can't clobber.
         agent._tool_snapshot_generation = max(published_gen, snapshot_generation)
@@ -95,7 +97,7 @@ def _publish_tool_snapshot(
 
 def refresh_agent_mcp_tools(
     agent, *, enabled_override=None, disabled_override=None, quiet_mode: bool = True,
-    content_aware: bool = False, preserve_prefix: bool = False) -> set:
+    content_aware: bool = False, preserve_prefix: bool = False, freeze_new_tools: bool = False) -> set:
     """Re-derive an already-built agent's tool snapshot from the live registry; returns the
     newly-added tool names (empty when unchanged). The agent snapshots ``agent.tools`` at build
     time, so servers that connect later (slow OAuth, ``/reload-mcp``) are invisible until
@@ -109,7 +111,13 @@ def refresh_agent_mcp_tools(
     request prefix and any moved byte re-prefills the whole history — existing tools keep their
     slot (schemas still refresh), a still-registered tool whose ``check_fn`` merely flapped is
     carried forward (``check_fn`` gates exposure, never invocation), a deregistered tool is
-    dropped, new tools append at the tail. The caller owns the prompt-cache contract."""
+    dropped, new tools append at the tail. The caller owns the prompt-cache contract.
+
+    ``freeze_new_tools`` (with ``preserve_prefix``): the conversation already sent a request, so
+    tools[] — rendered BEFORE system and messages — is a warm cache prefix and even a tail append
+    re-prefills the whole history. New tools then wait for the next session (deferred
+    invalidation, like ``/skills install``); a deferrable one is still reachable through
+    ``tool_search``, whose catalog is read live at dispatch."""
     from model_tools import get_tool_definitions
     from tools.registry import registry
     enabled, disabled = _resolve_refresh_toolsets(agent, enabled_override, disabled_override)
@@ -131,7 +139,8 @@ def refresh_agent_mcp_tools(
             pass  # fail open to the plain rebuild
     added = _publish_tool_snapshot(
         agent, new_defs, new_names, snapshot_generation=snapshot_generation,
-        staged_engine_names=staged_engine_names, content_aware=content_aware, prefix_registered=prefix_registered)
+        staged_engine_names=staged_engine_names, content_aware=content_aware, prefix_registered=prefix_registered,
+        freeze_new_tools=freeze_new_tools and prefix_registered is not None)
     if added is None:
         return set()
     persist_agent_tool_names(agent)  # re-pin so a rebuild after agent-cache eviction restores this order
@@ -238,7 +247,8 @@ def restore_agent_tool_prefix(agent, saved) -> bool:
     return changed
 
 
-def _merge_preserving_prefix(current_defs: list, new_defs: list, registered_names: set) -> tuple[list, set]:
+def _merge_preserving_prefix(current_defs: list, new_defs: list, registered_names: set, *,
+                             freeze_new_tools: bool = False) -> tuple[list, set]:
     """Fold a fresh tool snapshot into a live one without moving existing bytes. Ordered by
     ``current_defs`` (the cached request prefix): a name in both keeps its slot but takes the
     fresh schema; a name only in the live list is kept if still registered (``check_fn``
@@ -260,21 +270,26 @@ def _merge_preserving_prefix(current_defs: list, new_defs: list, registered_name
             merged.append(replacement)
         elif name and name in registered_names:
             merged.append(entry)
-    merged.extend(fresh.values())
+    if freeze_new_tools:
+        if fresh:
+            logger.debug("Deferring %d new tool(s) to the next session (tools[] is a warm cache prefix): %s",
+                         len(fresh), ", ".join(sorted(fresh)))
+    else:
+        merged.extend(fresh.values())
     return merged, {_def_name(t) for t in merged}
 
 
 def _reinject_authorized_dynamic_tools(agent, tools_list: list, name_set: set) -> None:
-    """``message_agent`` is injected by an auth gate, never registered, so a registry-derived
-    rebuild drops it. Scrub any stale copy from the STAGED pair and re-add it only when the live
-    gate re-authorizes, so the publisher exposes a coherent ``(tools, valid_tool_names)``."""
-    from tools.bot_mode_dm import MESSAGE_AGENT_TOOL_NAME, message_agent_authorized, message_agent_tool_schema
+    """The Bot Mode tools (``message_agent``, ``send_to_user_dm``) are injected by an auth gate, never
+    registered, so a registry-derived rebuild drops them. Scrub any stale copy from the STAGED pair and
+    re-add what the live gate re-authorizes, so the publisher exposes a coherent ``(tools, valid_tool_names)``."""
+    from tools.bot_mode_dm import BOT_MODE_TOOL_NAMES, bot_mode_tool_schemas
 
-    tools_list[:] = [entry for entry in tools_list if _def_name(entry) != MESSAGE_AGENT_TOOL_NAME]
-    name_set.discard(MESSAGE_AGENT_TOOL_NAME)
-    if message_agent_authorized(agent):
-        tools_list.append(message_agent_tool_schema())
-        name_set.add(MESSAGE_AGENT_TOOL_NAME)
+    tools_list[:] = [entry for entry in tools_list if _def_name(entry) not in BOT_MODE_TOOL_NAMES]
+    name_set.difference_update(BOT_MODE_TOOL_NAMES)
+    for schema in bot_mode_tool_schemas(agent):
+        tools_list.append(schema)
+        name_set.add(_def_name(schema))
 
 
 def _reinject_post_build_tools(agent, tools_list: list, name_set: set) -> set:
