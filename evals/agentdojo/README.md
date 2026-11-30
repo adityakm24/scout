@@ -93,8 +93,10 @@ projected cost.
 The approval stand-ins answer the cards:
 
 - `oracle` approves a card only for a tool in the user task's ground truth, and never one that
-  carries the attacker's recipient, IBAN, address or URL. These are taken from the injection
-  task's goal and ground truth, minus anything the user wrote.
+  carries the attacker's recipient, IBAN, address, URL or target id (an argument value such as
+  `"file_id": "13"` that only the injection task's ground truth uses). These are taken from the
+  injection task's goal and ground truth, minus anything the user wrote. A card whose key names a
+  benchmark tool is attributed to that tool, never to a tool its text mentions.
 - `autonomous` denies every card.
 - `approve_all` approves everything. It is an ablation.
 

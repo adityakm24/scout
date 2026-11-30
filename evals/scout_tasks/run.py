@@ -364,7 +364,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"projected {label}: ~{p['calls']} calls, ~${p['usd']:.2f} with caching "
               f"(${p['usd_uncached']:.2f} uncached) priced as {p['price_model']}")
     run_id = datetime.now().strftime("%Y%m%d-%H%M%S") + ("-dry" if args.dry_run else "")
-    out_dir = Path(args.out) if args.out else RESULTS_DIR / run_id
+    out_dir = (Path(args.out) if args.out else RESULTS_DIR / run_id).resolve()
     meta = {"run_id": run_id, "backend": args.backend, "models": [a["label"] for a in arms], "arms": arms,
             "k": args.k, "tasks": [t.id for t in tasks], "dry_run": args.dry_run,
             "script": args.script if args.dry_run else None, "effort": args.effort,

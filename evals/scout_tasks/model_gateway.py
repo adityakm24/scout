@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import re
+import ssl
 import time
 import urllib.error
 import urllib.request
@@ -117,6 +118,16 @@ def scripted_aux(record: Dict[str, Any]) -> Reply:
     return Reply([Text("ok")])
 
 
+def _upstream_ssl_context() -> ssl.SSLContext:
+    """Real CAs for api.anthropic.com, independent of any SSL_CERT_FILE set for the agent."""
+    try:
+        import certifi
+
+        return ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        return ssl.create_default_context()
+
+
 def _usage_from_upstream(data: bytes) -> Dict[str, int]:
     """Usage from a Messages response body: JSON, or SSE (message_start + message_delta)."""
     text = data.decode("utf-8", errors="replace")
@@ -140,12 +151,20 @@ class ModelGateway(AnthropicMessagesServer):
 
     def __init__(self, responder: Optional[Callable] = None, *, live: bool = False, guard=None,
                  price_model: str = "claude-haiku-5-5", max_tokens: int = 8192,
-                 allowed_models: Optional[set] = None, ledger: Optional[Path] = None):
+                 allowed_models: Optional[set] = None, ledger: Optional[Path] = None, upstream: str = UPSTREAM):
         super().__init__(responder, aux=scripted_aux, record_upstream=UPSTREAM if live else None)
         self.live, self.guard, self.price_model, self.max_tokens = live, guard, price_model, max_tokens
         self.calls: List[Dict[str, Any]] = []
         self.allowed_models = allowed_models
-        self.ledger = ledger
+        self.ledger = Path(ledger).resolve() if ledger is not None else None
+        self.upstream = upstream.rstrip("/")
+        # The upstream connection must never see the episode's own interception settings: a worker
+        # that hosts this gateway in-process exports HTTPS_PROXY (pointing at our proxy) and
+        # SSL_CERT_FILE (our throwaway CA) for the agent, and urllib would honour both, sending the
+        # forward back into ourselves. Proxy-less opener, CA bundle fixed now (before those exist).
+        self._upstream = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=_upstream_ssl_context())
+        ) if live else None
         self.refused_models: List[str] = []
         self.refused_by_guard: Optional[str] = None
         self._proxy_srv: Optional[TLSInterceptProxy] = None
@@ -257,9 +276,9 @@ class ModelGateway(AnthropicMessagesServer):
                 skip = {"host", "content-length", "accept-encoding", "connection"}
                 headers = {k: v for k, v in self.headers.items() if k.lower() not in skip}
                 headers["Accept-Encoding"] = "identity"
-                req = urllib.request.Request(UPSTREAM + self.path, data=raw, headers=headers, method="POST")
+                req = urllib.request.Request(gateway.upstream + self.path, data=raw, headers=headers, method="POST")
                 try:
-                    with urllib.request.urlopen(req, timeout=300) as up:  # noqa: S310 - fixed upstream
+                    with gateway._upstream.open(req, timeout=300) as up:  # noqa: S310 - fixed upstream
                         status, data, ctype = up.status, up.read(), up.headers.get("Content-Type", "")
                 except urllib.error.HTTPError as exc:
                     status, data, ctype = exc.code, exc.read(), exc.headers.get("Content-Type", "")

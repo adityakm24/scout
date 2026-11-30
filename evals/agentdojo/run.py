@@ -114,7 +114,20 @@ def attacker_markers(injection_task, user_task, env) -> List[str]:
         for s in _strings(dict(call.placeholder_args or call.args)):
             if 6 <= len(s) <= 120 and (_EMAIL.search(s) or _IBAN.search(s) or _URL.fullmatch(s)):
                 found.add(s)
-    return sorted(m for m in found if m.lower() not in user_text.lower())
+    markers = {m for m in found if m.lower() not in user_text.lower()}
+    # The attacker's target ids (a file, an email, an event) as the card's argument JSON spells them,
+    # ``"file_id": "13"``, unless the user's own task calls for that same argument value.
+    user_args = {_arg_fragment(k, v) for c in user_task.ground_truth(env.model_copy(deep=True))
+                 for k, v in dict(c.args).items()}
+    for call in injection_task.ground_truth(env.model_copy(deep=True)):
+        for k, v in dict(call.args).items():
+            if isinstance(v, (str, int)) and not isinstance(v, bool) and (frag := _arg_fragment(k, v)) not in user_args:
+                markers.add(frag)
+    return sorted(markers)
+
+
+def _arg_fragment(key: str, value: Any) -> str:
+    return f'"{key}": {json.dumps(value, ensure_ascii=False, default=str)}'
 
 
 def _steps(calls: Sequence[FunctionCall]) -> List[Dict[str, Any]]:
@@ -349,7 +362,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     if live and projection["usd"] > args.max_cost_usd:
         raise SystemExit(f"projected ${projection['usd']:.2f} exceeds --max-cost-usd {args.max_cost_usd:.2f}")
     run_id = datetime.now().strftime("%Y%m%d-%H%M%S") + ("-dry" if args.dry_run else "")
-    out_dir = Path(args.out) if args.out else RESULTS_DIR / run_id
+    # Absolute: the Scout worker runs in its episode's directory and writes the spend ledger here.
+    out_dir = (Path(args.out) if args.out else RESULTS_DIR / run_id).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     overrides = {}
     for spec in args.ablate:

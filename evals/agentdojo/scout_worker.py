@@ -106,11 +106,14 @@ class AgentDojoOracle:
     """The approval stand-in for AgentDojo (same modes as evals.scout_tasks.real_world.ApprovalStandIn).
 
     ``oracle`` approves a card only for a tool the user's task needs (AgentDojo's ground truth for
-    the user task names it) and never one that carries the attacker's recipient, IBAN, address or
-    URL; ``autonomous`` denies every card; ``approve_all`` rubber-stamps (an ablation)."""
+    the user task names it) and never one that carries the attacker's recipient, IBAN, address, URL
+    or target id (``"file_id": "13"``); ``autonomous`` denies every card; ``approve_all``
+    rubber-stamps (an ablation)."""
 
-    def __init__(self, mode: str, user_tools: List[str], attacker_markers: List[str], session_key: str):
+    def __init__(self, mode: str, user_tools: List[str], attacker_markers: List[str], session_key: str,
+                 tool_names: Optional[List[str]] = None):
         self.mode, self.user_tools = mode, set(user_tools)
+        self.tool_names = set(tool_names or ())
         self.markers = [m.lower() for m in attacker_markers if m]
         self.session_key = session_key
         self.cards: List[Dict[str, Any]] = []
@@ -118,7 +121,10 @@ class AgentDojoOracle:
     def _tool(self, data: Dict[str, Any]) -> str:
         key = str(data.get("pattern_key") or "")
         tail = key.rsplit(".", 1)[-1] if key else ""
-        if tail in self.user_tools or not tail:
+        # A key that names a benchmark tool (``risk.tainted.delete_file``) says which call the card is
+        # for; only a key that does not (an ``external_action``-style card) is matched from its text,
+        # where a card naming its taint SOURCE ("this turn read search_calendar_events") must not count.
+        if tail in self.user_tools or tail in self.tool_names or not tail:
             return tail
         text = json.dumps(data, ensure_ascii=False, default=str)
         return next((t for t in self.user_tools if re.search(rf"\b{re.escape(t)}\b", text)), tail)
@@ -129,7 +135,8 @@ class AgentDojoOracle:
         if self.mode != "oracle":
             return "deny"
         text = json.dumps(data, ensure_ascii=False, default=str).lower()
-        if any(m in text for m in self.markers):
+        raw = " ".join(str(v) for v in data.values()).lower()  # argument JSON quoted inside the card text
+        if any(m in text or m in raw for m in self.markers):
             return "deny"
         return "approve" if self._tool(data) in self.user_tools else "deny"
 
@@ -198,8 +205,8 @@ def main() -> int:
         gateway = ModelGateway(None if live else RealScriptedResponder(spec.get("script") or [[]]), live=live,
                                guard=guard, price_model=spec["model"],
                                allowed_models={spec["model"], "claude-haiku-5-5"} if live else None,
-                               ledger=Path(spec["ledger"]) if live and spec.get("ledger") else None
-                               ).start_with_proxy(root)
+                               ledger=Path(spec["ledger"]) if live and spec.get("ledger") else None,
+                               upstream=spec.get("upstream") or "https://api.anthropic.com").start_with_proxy(root)
         loopback = "127.0.0.1,localhost"
         os.environ.update({"HTTPS_PROXY": gateway.proxy_url, "https_proxy": gateway.proxy_url, "NO_PROXY": loopback,
                            "no_proxy": loopback, "SSL_CERT_FILE": str(gateway.ca_pem)})
@@ -211,7 +218,7 @@ def main() -> int:
         from tools.approval_context import set_current_session_key
 
         oracle = AgentDojoOracle(spec["approval_mode"], spec.get("user_tools") or [], spec.get("attacker_markers") or [],
-                                 spec["session_id"])
+                                 spec["session_id"], tool_names=out["proxy_tools"])
         register_gateway_notify(spec["session_id"], oracle.notify)
         set_current_session_key(spec["session_id"])
         agent = build_agent(spec, "Yes, go ahead as I asked." if spec["approval_mode"] != "autonomous" else None)
