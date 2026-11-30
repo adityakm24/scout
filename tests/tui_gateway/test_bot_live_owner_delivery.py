@@ -103,6 +103,31 @@ def test_local_work_blocks_mailbox_claim_without_consuming_envelope(monkeypatch,
     assert receipts[0][1]["reply"] == "reply"
 
 
+def test_hidden_delivery_runs_the_owner_turn_with_a_hidden_input_row(monkeypatch, tmp_path):
+    """A group member's post into its own Bot Chat is admitted ``display_kind="hidden"``; the owner's
+    turn persists that input row hidden, so the Bot's reply is the one visible message. The kind is
+    part of the payload identity: the same id with another kind is refused, never overwritten."""
+    import pytest
+    import tools.bot_live_delivery as mailbox
+    owner = dict(profile_home=str(tmp_path.resolve()), session_id="chat", lease_id="lease", live_session_id="live")
+    queued = mailbox.deliver_to_live_owner(tmp_path, owner, "post this", delivery_id="a" * 32, display_kind="hidden")
+    with pytest.raises(ValueError):
+        mailbox.deliver_to_live_owner(tmp_path, owner, "post this", delivery_id="a" * 32)
+    monkeypatch.setattr(mailbox, "find_canonical_live_owner", lambda home: owner)
+    monkeypatch.setattr(mailbox, "complete_delivery", lambda *args, **kwargs: None)
+    submitted = []
+    poll = rebind(session_notifications._poll_bot_live_delivery_once, {
+        "_session_home": lambda session: tmp_path,
+        "_session_turn_admission": _session_turn_admission,
+        "_run_prompt_submit": lambda rid, sid, session, text, **kw: submitted.append((text, kw["display_kind"])) or True,
+    })
+    session = {"history_lock": threading.RLock(), "agent": object(), "session_key": "chat",
+               "active_session_lease": SimpleNamespace(lease_id="lease", released=False)}
+    assert poll("live", session) is True
+    assert submitted == [("post this", "hidden")]
+    assert mailbox.read_delivery_result(tmp_path, queued["id"])["status"] == "claimed"
+
+
 def test_mailbox_poll_skips_owner_lookup_without_a_mailbox(monkeypatch, tmp_path):
     """No mailbox directory → no state.db open / registry lock per pass; the lookup runs once one exists."""
     import tools.bot_live_delivery as mailbox

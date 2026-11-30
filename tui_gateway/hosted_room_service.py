@@ -438,7 +438,12 @@ class HostedRoomService:
         self.runtime.wakeup()
 
     def create_room(self, *, room_id: str, name: str, members: Any) -> dict[str, Any]:
-        normalized = discussion.validate_roster(members, local_profiles=self.local_profiles())
+        from tools.bot_mode_policy import max_group_members
+
+        # The configured group cap (bot_mode.max_group_members) bounds a NEW room; the stored rooms it
+        # serves are only checked against the structural ceiling (validate_room).
+        normalized = discussion.validate_roster(
+            members, local_profiles=self.local_profiles(), max_members=max_group_members(self.root))
         room = hosted_rooms.create_room(
             self.db_path, room_id=room_id, name=name,
             members=[

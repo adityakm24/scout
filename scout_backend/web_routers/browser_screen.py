@@ -8,6 +8,11 @@ viewer's mouse, keyboard and frame controls (address bar, back/forward, tabs) ON
 viewer holds the lease
 (``tools/bot_desktop/lease.py``, the same lease the agent's tools refuse to act under).
 ``POST /api/browser-screen/lease`` takes or hands back control.
+
+What a viewer may do is the bot's computer access level (``ui_meta['scout-bots'].computerAccess``,
+``tools/bot_mode_policy.py``), enforced here, where pixels and input are served: ``status`` serves
+text only (no ticket, no frames), ``preview`` the live view without control, ``takeover`` both. A
+level that no longer allows control hands a held lease back, so the agent resumes.
 """
 
 from __future__ import annotations
@@ -18,6 +23,7 @@ import urllib.parse
 import logging
 import secrets
 import threading
+import time
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
@@ -32,8 +38,11 @@ _CLOSE_BAD_TICKET = 4401
 _CLOSE_NOT_ALLOWED = 4403
 _CLOSE_ASLEEP = 4001
 _PAGE_POLL_S = 1.5
+# The access level is re-read at most this often by the live stream (it gates every input message).
+_ACCESS_TTL_S = 1.0
 _minted: set[str] = set()
 _minted_lock = threading.Lock()
+_access_seen: Dict[str, tuple] = {}
 
 
 class LeaseRequest(BaseModel):
@@ -58,9 +67,61 @@ def _running() -> bool:
     return True
 
 
+def _access(*, fresh: bool = False) -> str:
+    """The serving profile's computer access level (see the module docstring), cached per home for
+    ``_ACCESS_TTL_S`` so the input path does not parse profile.yaml per mouse move."""
+    from scout_constants import get_scout_home
+    from tools.bot_mode_policy import computer_access
+
+    home = str(get_scout_home())
+    seen = _access_seen.get(home)
+    now = time.monotonic()
+    if fresh or seen is None or now - seen[0] >= _ACCESS_TTL_S:
+        seen = (now, computer_access(home))
+        _access_seen[home] = seen
+    return seen[1]
+
+
+def _hand_back_unless_takeover(level: str) -> None:
+    """A level without control must not leave the agent paused under a lease one of THIS screen's
+    viewers took before it changed. The lease is shared with the Bot Desktop screen (RFB bridge), whose
+    takeovers this level does not govern, so only an id minted here is handed back."""
+    from tools.bot_desktop import lease
+    from tools.bot_mode_policy import COMPUTER_ACCESS_TAKEOVER
+
+    if level == COMPUTER_ACCESS_TAKEOVER:
+        return
+    held = lease.get()
+    with _minted_lock:
+        ours = held.holder == lease.HUMAN and held.viewer_id in _minted
+    if ours:
+        lease.release(held.viewer_id)
+
+
+def _page_text() -> Optional[Dict[str, str]]:
+    """The active tab as text (title + address): the whole of what the Status level shows."""
+    from agent.agent_bridge.browser_screen import ScreenUnavailable, active_page
+    try:
+        page = active_page()
+    except ScreenUnavailable:
+        return None
+    return {"title": str(page.get("title") or ""), "url": str(page.get("url") or "")}
+
+
 def _status() -> Dict[str, Any]:
     from tools.bot_desktop import lease
-    return {"running": _running(), "lease": lease.public_view(lease.get())}
+    level = _access(fresh=True)
+    _hand_back_unless_takeover(level)
+    running = _running()
+    return {"running": running, "lease": lease.public_view(lease.get()), "access": level,
+            "page": _page_text() if running else None}
+
+
+def _refuse_unless(allowed: tuple, level: str, what: str) -> None:
+    if level not in allowed:
+        raise HTTPException(status_code=403, detail=(
+            f"This bot's computer access is set to {level.title()}, which does not allow {what}. "
+            "Change it in the bot's settings."))
 
 
 @router.get("/api/browser-screen")
@@ -68,13 +129,23 @@ async def browser_screen_status() -> Dict[str, Any]:
     return await asyncio.to_thread(_status)
 
 
+class ObserveRequest(BaseModel):
+    viewer_id: Optional[str] = None
+
+
 @router.post("/api/browser-screen/observe")
-async def browser_screen_observe() -> Dict[str, Any]:
+async def browser_screen_observe(body: Optional[ObserveRequest] = None) -> Dict[str, Any]:
+    """A ticket for the live stream. A viewer reconnecting after a dropped socket passes back the id it
+    was given, so a lease it holds stays its own: a fresh id made the person who had taken control a
+    mere watcher on every reconnect, and the lease kept naming an id nobody had."""
     from scout_backend.dashboard_auth.ws_tickets import mint_ticket
+    from tools.bot_mode_policy import COMPUTER_ACCESS_PREVIEW, COMPUTER_ACCESS_TAKEOVER
+    _refuse_unless((COMPUTER_ACCESS_PREVIEW, COMPUTER_ACCESS_TAKEOVER),
+                   await asyncio.to_thread(_access, fresh=True), "a live view")
     if not await asyncio.to_thread(_running):
         raise HTTPException(status_code=409, detail="The browser is asleep")
-    viewer_id = secrets.token_urlsafe(16)
     with _minted_lock:
+        viewer_id = body.viewer_id if body and body.viewer_id in _minted else secrets.token_urlsafe(16)
         _minted.add(viewer_id)
     ticket = mint_ticket(user_id=f"browser-screen:{viewer_id}", provider="browser-screen",
                          extra={"viewer_id": viewer_id})
@@ -86,10 +157,13 @@ async def browser_screen_lease(body: LeaseRequest) -> Dict[str, Any]:
     """Take control (the agent's browser actions are refused until it is handed back) or hand it back.
     Only an id this server minted may hold the lease, so a made-up id cannot evict a person."""
     from tools.bot_desktop import lease
+    from tools.bot_mode_policy import COMPUTER_ACCESS_TAKEOVER
     with _minted_lock:
         known = body.viewer_id in _minted
     if not known:
         raise HTTPException(status_code=403, detail="unknown viewer; call /api/browser-screen/observe first")
+    if body.take:  # handing back is always allowed
+        _refuse_unless((COMPUTER_ACCESS_TAKEOVER,), await asyncio.to_thread(_access, fresh=True), "taking control")
     held = await asyncio.to_thread(lease.acquire if body.take else lease.release, body.viewer_id)
     return {"lease": lease.public_view(held)}
 
@@ -151,6 +225,18 @@ def _input_commands(msg: Dict[str, Any]) -> list:
     return []
 
 
+def _input_allowed(viewer_id: str) -> bool:
+    """Input reaches the browser only at the Takeover level, from the viewer holding the lease."""
+    from tools.bot_desktop import lease
+    from tools.bot_mode_policy import COMPUTER_ACCESS_TAKEOVER
+
+    level = _access()
+    if level != COMPUTER_ACCESS_TAKEOVER:
+        _hand_back_unless_takeover(level)
+        return False
+    return lease.viewer_may_send_input(viewer_id)
+
+
 async def _stream(ws: WebSocket, viewer_id: str) -> None:
     """Relay the active tab's screencast to the viewer and the holder's input back, following the
     active tab when the agent opens or switches to another."""
@@ -158,8 +244,12 @@ async def _stream(ws: WebSocket, viewer_id: str) -> None:
 
     from agent.agent_bridge.browser_screen import ScreenUnavailable, VIEWPORT, active_page
     from tools.bot_desktop import lease
+    from tools.bot_mode_policy import COMPUTER_ACCESS_STATUS
 
     while True:
+        if _access() == COMPUTER_ACCESS_STATUS:
+            await ws.close(code=_CLOSE_NOT_ALLOWED, reason="live view is off for this bot")
+            return
         try:
             page = await asyncio.to_thread(active_page)
         except ScreenUnavailable:
@@ -177,6 +267,8 @@ async def _stream(ws: WebSocket, viewer_id: str) -> None:
             async def frames() -> None:
                 async for raw in cdp:
                     msg = json.loads(raw)
+                    if _access() == COMPUTER_ACCESS_STATUS:
+                        return  # the level dropped to Status mid-stream: no further pixels
                     if msg.get("method") == "Page.screencastFrame":
                         p = msg["params"]
                         await send("Page.screencastFrameAck", {"sessionId": p["sessionId"]})
@@ -188,8 +280,8 @@ async def _stream(ws: WebSocket, viewer_id: str) -> None:
             async def inputs() -> None:
                 while True:
                     msg = json.loads(await ws.receive_text())
-                    if not lease.viewer_may_send_input(viewer_id):
-                        continue  # watchers only watch; the lease is the gate, not the UI
+                    if not _input_allowed(viewer_id):
+                        continue  # watchers only watch; the lease and access level gate, not the UI
                     if msg.get("type") == "insertText":
                         await send("Input.insertText", {"text": str(msg.get("text") or "")[:2000]})
                     elif await asyncio.to_thread(_browser_command, msg):
@@ -252,6 +344,10 @@ async def browser_screen_ws(ws: WebSocket) -> None:
         info = {}
     if info.get("provider") != "browser-screen" or not info.get("viewer_id"):
         await ws.close(code=_CLOSE_BAD_TICKET, reason="ticket missing, expired or used")
+        return
+    from tools.bot_mode_policy import COMPUTER_ACCESS_STATUS
+    if await asyncio.to_thread(_access, fresh=True) == COMPUTER_ACCESS_STATUS:
+        await ws.close(code=_CLOSE_NOT_ALLOWED, reason="live view is off for this bot")
         return
     try:
         await _stream(ws, str(info["viewer_id"]))

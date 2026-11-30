@@ -258,3 +258,20 @@ def test_quiet_requested_completion_wake_never_muted(tmp_path, monkeypatch):
     result = qsq.continue_quiet_notify_completions(
         "s", lambda text: {"final_response": "REQUESTED_REPLY"}, linger_budget=0.0)
     assert result == {"final_response": "REQUESTED_REPLY"}
+
+
+def test_quiet_one_shot_types_the_input_row_from_the_dispatcher_and_consumes_it(monkeypatch):
+    """A Bot Mode dispatcher's ``hidden`` reaches ``run_conversation`` as the persisted input row's
+    display kind and is popped first; an unsupported kind is dropped, never persisted."""
+    from scout_backend.quiet_single_query import TURN_DISPLAY_KIND_ENV
+
+    seen = []
+
+    def run_conversation(**kwargs):
+        seen.append((kwargs.get("persist_user_display_kind"), os.environ.get(TURN_DISPLAY_KIND_ENV)))
+        return {"final_response": "ok"}
+
+    for kind in ("hidden", "process_complete"):
+        monkeypatch.setenv(TURN_DISPLAY_KIND_ENV, kind)
+        _run(monkeypatch, None, run_conversation)
+    assert seen == [("hidden", None), (None, None)]

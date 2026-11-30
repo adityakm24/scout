@@ -52,12 +52,16 @@ def _managed_home(tmp_path, *, teammates=("researcher",), peers=()) -> Path:
 
 
 class _FakeDB:
-    def __init__(self, home: Path, title: str):
+    def __init__(self, home: Path, title: str, rows: list | None = None):
         self.db_path = str(home / "state.db")
         self._title = title
+        self._rows = rows or []
 
     def get_session_title(self, _sid):
         return self._title
+
+    def get_messages(self, _sid, latest=False, limit=None, **_kw):
+        return self._rows[-limit:] if limit else list(self._rows)
 
 
 class _FakeAgent:
@@ -76,13 +80,13 @@ class _FakeAgent:
 def test_injects_only_into_bot_chat_on_managed_install(tmp_path):
     home = _managed_home(tmp_path)
     agent = _FakeAgent(home, title="Bot Chat")
-    assert bot_mode_dm.ensure_message_agent_tool(agent) is True
+    assert bot_mode_dm.ensure_bot_mode_tools(agent) is True
     names = [t["function"]["name"] for t in agent.tools]
     assert names == [bot_mode_dm.MESSAGE_AGENT_TOOL_NAME]
     assert bot_mode_dm.MESSAGE_AGENT_TOOL_NAME in agent.valid_tool_names
 
     # idempotent: second call adds nothing (byte-stable tool list per turn)
-    assert bot_mode_dm.ensure_message_agent_tool(agent) is True
+    assert bot_mode_dm.ensure_bot_mode_tools(agent) is True
     assert len(agent.tools) == 1
 
 
@@ -94,17 +98,17 @@ def test_restores_allowlist_when_schema_survives_surface_refresh(tmp_path):
     schema while the executor's allowlist is rebuilt empty. The injector then
     returned True while dispatch would reject every ``message_agent`` call —
     advertised but non-dispatchable. Restore-on-success contract: whenever
-    ``ensure_message_agent_tool()`` returns True, ``MESSAGE_AGENT_TOOL_NAME``
+    ``ensure_bot_mode_tools()`` returns True, ``MESSAGE_AGENT_TOOL_NAME``
     is in ``valid_tool_names`` whenever that attribute is a set.
     """
     home = _managed_home(tmp_path)
     agent = _FakeAgent(home, title="Bot Chat")
-    assert bot_mode_dm.ensure_message_agent_tool(agent) is True
+    assert bot_mode_dm.ensure_bot_mode_tools(agent) is True
     assert len(agent.tools) == 1
 
     # capability refresh: schema survives, executor allowlist rebuilt empty
     agent.valid_tool_names = set()
-    assert bot_mode_dm.ensure_message_agent_tool(agent) is True
+    assert bot_mode_dm.ensure_bot_mode_tools(agent) is True
     assert bot_mode_dm.MESSAGE_AGENT_TOOL_NAME in agent.valid_tool_names
     # byte-stable: no duplicate schema was appended
     assert len(agent.tools) == 1
@@ -112,15 +116,34 @@ def test_restores_allowlist_when_schema_survives_surface_refresh(tmp_path):
 
 @pytest.mark.parametrize(
     "title",
-    ["", "My research chat", "Group: room-abc123", "handoff-12ab34cd"],
+    ["", "My research chat", "Group chat notes", "handoff-12ab34cd"],
 )
 def test_never_injects_outside_bot_chat(tmp_path, title):
-    """CLI sessions, ordinary chats, group-room member sessions: no tool."""
+    """CLI sessions, ordinary chats, side chats: no tool."""
     home = _managed_home(tmp_path)
     agent = _FakeAgent(home, title=title)
-    assert bot_mode_dm.ensure_message_agent_tool(agent) is False
+    assert bot_mode_dm.ensure_bot_mode_tools(agent) is False
     assert agent.tools == []
     assert agent.valid_tool_names == set()
+
+
+@pytest.mark.parametrize(("title", "expected"), [
+    ("Bot Chat", [bot_mode_dm.MESSAGE_AGENT_TOOL_NAME]),
+    ("Group: room-abc123 · main", list(bot_mode_dm.BOT_MODE_TOOL_NAMES)),
+    ("Group: room-abc123", list(bot_mode_dm.BOT_MODE_TOOL_NAMES)),  # gateway-hosted room member
+])
+def test_group_member_sessions_get_both_tools_and_only_they_can_post_to_the_bot_chat(tmp_path, title, expected):
+    """A room member session carries message_agent AND send_to_user_dm, fixed from its first turn; the
+    canonical Bot Chat never carries send_to_user_dm, and a forged call from it is refused at dispatch."""
+    home = _managed_home(tmp_path)
+    agent = _FakeAgent(home, title=title)
+    assert bot_mode_dm.ensure_bot_mode_tools(agent) is True
+    assert bot_mode_dm.ensure_bot_mode_tools(agent) is True  # second turn: byte-identical tool list
+    assert [t["function"]["name"] for t in agent.tools] == expected
+    assert agent.valid_tool_names == set(expected)
+    if bot_mode_dm.SEND_TO_USER_DM_TOOL_NAME not in expected:
+        result = json.loads(bot_mode_dm.send_to_user_dm_tool(message="results", agent=agent))
+        assert "group chat" in result["error"]
 
 
 def test_never_injects_on_unmanaged_install(tmp_path):
@@ -128,7 +151,7 @@ def test_never_injects_on_unmanaged_install(tmp_path):
     home = tmp_path / ".scout"
     home.mkdir()
     agent = _FakeAgent(home, title="Bot Chat")
-    assert bot_mode_dm.ensure_message_agent_tool(agent) is False
+    assert bot_mode_dm.ensure_bot_mode_tools(agent) is False
     assert agent.tools == []
 
 
@@ -136,7 +159,7 @@ def test_config_toggle_disables_injection(tmp_path):
     home = _managed_home(tmp_path)
     agent = _FakeAgent(home, title="Bot Chat")
     agent._bot_mode_protocol = False
-    assert bot_mode_dm.ensure_message_agent_tool(agent) is False
+    assert bot_mode_dm.ensure_bot_mode_tools(agent) is False
     assert agent.tools == []
 
 
@@ -236,14 +259,16 @@ def _capture_spawn(monkeypatch):
 
 
 def _runner_parts(command):
-    """(mode, dm_file, transport argv) of a runner command. The optional ``--author <json>`` pair is skipped."""
+    """(mode, dm_file, transport argv) of a runner command. The optional ``--author <json>``,
+    ``--profile-home`` and ``--display-kind`` pairs are skipped."""
     parts = shlex.split(command)
     marker = parts.index("--run-delivery")
     if parts[marker + 1] == "--author":
         marker += 2
     argv = parts[marker + 3 :]
-    if argv[:1] == ["--profile-home"]:
-        argv = argv[2:]
+    for flag in ("--profile-home", "--display-kind"):
+        if argv[:1] == [flag]:
+            argv = argv[2:]
     return parts[marker + 1], parts[marker + 2], argv
 
 
@@ -313,6 +338,52 @@ def test_local_delivery_command_and_ack(tmp_path, monkeypatch):
     assert '$(and this is not shell)' in content
 
 
+
+
+def test_group_member_posts_into_its_own_bot_chat_as_a_hidden_turn_without_a_later_wake(tmp_path, monkeypatch):
+    """send_to_user_dm from a room member session runs a turn in the SAME bot's canonical Bot Chat:
+    the input row is hidden and names the group from the room engine's own prompt header (never the
+    model's arguments), so the Bot Chat's reply is the visible "From <group>: …" message. The member
+    session is never woken later — the ack asks for process(action='wait') inside this turn."""
+    calls = _capture_spawn(monkeypatch)
+    monkeypatch.setattr(bot_relay, "_scout_backend", lambda: "scout")
+    home = _managed_home(tmp_path, teammates=("researcher",))
+    agent = _FakeAgent(home / "profiles" / "researcher", title="Group: room-abc123 · main")
+    agent._session_db._rows = [
+        {"role": "user", "content": '[Group chat: "Email Team"] You are @researcher, one participant…'},
+        {"role": "assistant", "content": "(pass)"},
+        {"role": "user", "content": '[Group chat: "Email Team"] You are @researcher … send your results in our DM'},
+    ]
+
+    result = json.loads(bot_mode_dm.send_to_user_dm_tool(message="Inbox triage: 3 urgent threads.", agent=agent))
+
+    assert result["status"] == "queued" and result["reply_delivery"] == "poll", result
+    assert "process(action='wait'" in result["detail"]
+    (call,) = calls
+    assert call["notify_on_complete"] is False
+    parts = shlex.split(call["command"])
+    assert parts[parts.index("--display-kind") + 1] == "hidden"
+    _mode, dm_file, argv = _runner_parts(call["command"])
+    assert argv[1:] == ["-p", "researcher", *bot_relay.BOT_CHAT_TURN_ARGS]
+    assert _runner_author(call["command"]) == {"id": "bot:researcher", "name": "researcher", "is_bot": True}
+    content = Path(dm_file).read_text(encoding="utf-8")
+    assert '"From Email Team:"' in content
+    assert content.endswith("\n\nInbox triage: 3 urgent threads.")
+
+
+def test_group_member_message_agent_reply_is_collected_in_turn_not_by_a_later_wake(tmp_path, monkeypatch):
+    """A later completion wake would run an out-of-round turn inside the room engine's reply window;
+    from a member session message_agent arms none, and no out-of-band delivery row either."""
+    calls = _capture_spawn(monkeypatch)
+    armed = []
+    monkeypatch.setattr(bot_mode_dm, "_persist_reply_when_done", lambda *a: armed.append(a) or True)
+    home = _managed_home(tmp_path, teammates=("researcher",))
+    result = json.loads(bot_mode_dm.message_agent_tool(
+        target="researcher", message="hi", agent=_FakeAgent(home, title="Group: room-abc123 · main")))
+
+    assert result["status"] == "queued" and result["reply_delivery"] == "poll", result
+    assert calls[0]["notify_on_complete"] is False
+    assert armed == []
 
 
 def test_cli_runner_ack_is_queued_with_the_runner_delivery_id(tmp_path, monkeypatch):
@@ -792,6 +863,24 @@ def test_delivery_main_child_env_carries_only_the_argv_author(tmp_path, monkeypa
     assert kwargs["env"]["SCOUT_DM_TEST_MARKER"] == "kept"
     assert (json.loads(kwargs["env"][TURN_AUTHOR_ENV]) if TURN_AUTHOR_ENV in kwargs["env"] else None) == author
     assert not dm_file.exists()
+
+
+def test_runner_command_carries_the_display_kind_to_the_local_turn_child_only_when_asked(tmp_path, monkeypatch):
+    """``_delivery_command(display_kind=…)`` → ``_delivery_main`` → the ``-Q`` child's env: the hidden kind
+    reaches exactly the delivery that asked for it; one inherited from the runner's own env never leaks on."""
+    from scout_backend.quiet_single_query import TURN_DISPLAY_KIND_ENV
+
+    calls = []
+    monkeypatch.setattr(subprocess, "run", lambda argv, **kw: calls.append(kw["env"])
+                        or subprocess.CompletedProcess(argv, 0, stdout="", stderr=""))
+    monkeypatch.setenv(TURN_DISPLAY_KIND_ENV, "hidden")
+    for kind in ("hidden", None):
+        dm_file = tmp_path / f"message-{kind}.txt"
+        dm_file.write_text("post this", encoding="utf-8")
+        parts = shlex.split(bot_mode_dm._delivery_command(["scout", "-p", "researcher"], str(dm_file),
+                                                          stdin_file=False, display_kind=kind))
+        assert bot_mode_dm._delivery_main(parts[parts.index("--run-delivery"):]) == 0
+    assert [env.get(TURN_DISPLAY_KIND_ENV) for env in calls] == ["hidden", None]
 
 
 def test_real_delivery_command_round_trip_carries_author(tmp_path):

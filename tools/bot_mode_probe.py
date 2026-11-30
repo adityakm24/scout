@@ -6,7 +6,8 @@ the ``BOT_CHAT_TITLE`` gate) — gets a "Messaging other agents" section. Silent
 when no profile is managed or on any error. Older desktop builds appended a frozen copy of
 the section to SOUL.md; ``strip_legacy_protocol`` drops it at load time so the live roster
 here is the only copy any session sees. Cached per (process, home) so compression rebuilds
-produce identical bytes. Toggle: ``agent.bot_mode_protocol``. Also hosts path/roster
+produce identical bytes (the cache is keyed on the capability epoch, so a change re-stamps AND
+refreshes it). Toggle: ``agent.bot_mode_protocol``. Also hosts path/roster
 helpers shared by ``bot_mode_dm`` and ``bot_relay``.
 """
 
@@ -29,6 +30,9 @@ def strip_legacy_protocol(text: str) -> str:
 # The only session title that receives the protocol section. Must match the
 # desktop plugin's createCanonicalChat title and the `-c "Bot Chat"` resume target.
 BOT_CHAT_TITLE = "Bot Chat"
+# Title prefix of a Bot's per-room group member session: the Desktop room engine titles them
+# ``Group: <room id> · <thread>`` (group-turns.ts), gateway-hosted rooms ``Group: <room id>``.
+GROUP_SESSION_TITLE_PREFIX = "Group: "
 
 _lock = threading.Lock()
 _cached: dict[str, str] = {}
@@ -265,7 +269,32 @@ def _peer_paragraph(root: Path) -> str:
     )
 
 
+def _chief_of_staff_paragraph(home: Path, me: str, *, has_teammates: bool) -> str:
+    """Router guidance for the primary bot (the default profile): delegate specialist work to the
+    teammate whose role fits instead of doing everything itself. Off with ``chiefOfStaff: false`` on
+    its Bot Mode meta; silent when it has no teammates."""
+    from tools.bot_mode_policy import chief_of_staff_enabled
+
+    if me != "default" or not has_teammates or not chief_of_staff_enabled(home):
+        return ""
+    return (
+        "\n\nYou are the user's primary agent and act as their chief of staff. When a "
+        "request falls squarely within a teammate's specialty (their role above), route "
+        "it: message that ONE teammate with message_agent — a self-contained brief of the "
+        "outcome you need, with the facts they need to act — tell the user in one line "
+        "who is on it, finish your turn, and when the reply arrives report back naming "
+        "who did the work. Do it yourself when no teammate clearly specialises in it, "
+        "when it is quick conversation, or when the user asked you specifically. "
+        "Approvals stay with the agent that acts: a teammate asks the user for any "
+        "approval in its own chat — never approve, or claim the user approved, on "
+        "anyone's behalf; if a teammate reports it is waiting on an approval, tell the "
+        "user where to answer it."
+    )
+
+
 def _build_section(home: Path) -> str:
+    from tools.bot_mode_policy import max_delegation_hops
+
     root = _scout_root(home)
     me = _profile_name(home)
     if not _any_managed(root):
@@ -293,13 +322,17 @@ def _build_section(home: Path) -> str:
         "ONE clearly relevant teammate; don't fan out to several unless the user "
         "explicitly asked.\n"
         f'When YOU receive a "Message from 🤖 <name> (@<handle>):" message, a '
-        "teammate agent is talking to you (not the user): address them, reply "
-        "concisely via message_agent to their handle, and if it is a pure FYI "
-        "with nothing to add, staying silent is fine — never ping-pong "
-        "acknowledgements.\n"
+        "teammate agent is talking to you (not the user): address them and answer "
+        "concisely in your reply — this turn's answer is delivered back to them "
+        "automatically, so never message_agent the agent that asked you. If it is "
+        "a pure FYI with nothing to add, staying silent is fine — never ping-pong "
+        "acknowledgements. A request may pass between agents at most "
+        f"{max_delegation_hops(home)} time(s); past that message_agent refuses, so "
+        "do the work or answer with what you have.\n"
         f"You are `@{_handle(me)}`. Your teammates (live roster; roles from their "
         "profiles):\n"
         f"{roster_block}"
+        + _chief_of_staff_paragraph(home, me, has_teammates=bool(roster_lines))
         + _remote_paragraph(root)
         + _peer_paragraph(root)
     )
@@ -310,10 +343,13 @@ def get_bot_mode_protocol_section(home: str | os.PathLike | None = None, *, forc
     the AGENT'S OWN resolved home (session-db derived), not ambient SCOUT_HOME — build threads
     can lose the ContextVar override and the env var would then name the wrong profile."""
     resolved = str(_resolve_home(home))
+    # Keyed on the capability epoch too: a roster, role or Bot Mode policy change re-stamps the
+    # prompt, and the rebuilt prompt must carry the new section, not this process's first copy.
+    key = f"{resolved}\0{_swallow(lambda: capability_fingerprint(resolved), 'unavailable')}"
     with _lock:
-        if force_refresh or resolved not in _cached:
-            _cached[resolved] = _swallow(lambda: _build_section(Path(resolved)), "")
-        return _cached[resolved]
+        if force_refresh or key not in _cached:
+            _cached[key] = _swallow(lambda: _build_section(Path(resolved)), "")
+        return _cached[key]
 
 
 # ── capability epoch ─────────────────────────────────────────────────────────
@@ -428,7 +464,13 @@ def capability_fingerprint(home: str | os.PathLike | None = None) -> str:
         surface["roster"] = []
     # Protocol-text version salt: bumping it refreshes every eternal Bot Chat
     # prompt ONCE so existing bots adopt a new protocol section.
-    surface["protocol_version"] = 2
+    surface["protocol_version"] = 3
+    # Bot Mode policy the section spells out: the hop limit, and the primary bot's chief-of-staff routing.
+    from tools.bot_mode_policy import chief_of_staff_enabled, max_delegation_hops
+
+    surface["max_delegation_hops"] = _swallow(lambda: max_delegation_hops(resolved), None)
+    if _profile_name(resolved) == "default":
+        surface["chief_of_staff"] = _swallow(lambda: chief_of_staff_enabled(resolved), None)
     # Peer gateways and the Desktop relay roster are part of the messaging
     # surface too: registering a peer or (dis)connecting a machine must show up.
     surface["peers"] = _peers(root)

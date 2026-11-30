@@ -283,7 +283,10 @@ def _(rid, params: dict) -> dict:
         out.append(row)
     # bot_mode_protocol: this backend injects the Bot Mode teammate-messaging protocol into every
     # session, so clients must not append it to SOUL.md.
-    return _ok(rid, {"profiles": out, "bot_mode_protocol": True})
+    # group_member_limit: seats per group chat (bot_mode.max_group_members), so the create/edit dialogs
+    # enforce the same cap profiles.configure and groups.create do.
+    limit = _try(lambda: _lazy("tools.bot_mode_policy", "max_group_members")(), 6)
+    return _ok(rid, {"profiles": out, "bot_mode_protocol": True, "group_member_limit": limit})
 
 
 @method("profiles.create")
@@ -378,6 +381,12 @@ def _(rid, params: dict) -> dict:
         return err
     applied = {}
     if isinstance(params.get("ui_meta"), dict):
+        bots_meta = params["ui_meta"].get("scout-bots")
+        refusal = _try(lambda: _lazy("tools.bot_mode_policy", "group_join_refusal")(profile_dir, bots_meta), None) \
+            if isinstance(bots_meta, dict) else None
+        if refusal:
+            # Joining a full group chat: nothing in this save is written, so the client keeps one truth.
+            return _err(rid, 4073, refusal)
         _configure_ui_meta(profile_dir, params, applied)
     if isinstance(params.get("soul"), str):
         applied["soul"] = _best_effort(lambda: (profile_dir / "SOUL.md").write_text(params["soul"], encoding="utf-8"))

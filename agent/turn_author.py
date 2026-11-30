@@ -38,6 +38,22 @@ def _bot_flag(value: Any) -> bool:
     return isinstance(value, (bool, int)) and bool(value)
 
 
+# Bot-to-bot hops that produced a turn. A bot author without ``hops`` is one hop from a person;
+# ``message_agent`` stamps the count only from the second hop on, so the recipient knows how far the
+# request has already travelled (tools/bot_mode_dm.py enforces the limit).
+_MAX_HOPS = 64
+
+
+def _hop_count(value: Any) -> int:
+    if isinstance(value, bool):
+        return 0
+    try:
+        hops = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return min(max(hops, 0), _MAX_HOPS)
+
+
 def bot_author_id(profile: str, origin: Optional[str] = None) -> str:
     """``bot:<profile>`` for a bot on the recipient's own install, ``bot:<origin>/<profile>`` for one on another
     install. The origin is the Desktop's connection id on a relayed dm and the sender's hostname on a peer dm."""
@@ -56,7 +72,8 @@ def local_origin() -> str:
 
 
 def parse_turn_author(raw: Any) -> Optional[Dict[str, Any]]:
-    """Normalize a dict or JSON string into ``{"id", "name", "is_bot"}``; None for anything else or without id and name.
+    """Normalize a dict or JSON string into ``{"id", "name", "is_bot"}`` (plus ``hops`` for a bot author that
+    carries a positive delegation hop count); None for anything else or without id and name.
     The id is whatever the transport knows the sender by: ``bot:<profile>`` on a bot-mode delivery inside one
     install, ``bot:<connection>/<profile>`` when the Desktop relayed it from another machine,
     ``bot:<hostname>/<profile>`` on a peer dm, the platform user id elsewhere.
@@ -76,6 +93,9 @@ def parse_turn_author(raw: Any) -> Optional[Dict[str, Any]]:
         origin = _clean_text(raw.get("origin"))
         if origin and author["id"] and author["id"].startswith("bot:") and "/" not in author["id"]:
             author["id"] = _clean_text(bot_author_id(author["id"][len("bot:"):], origin))
+        hops = _hop_count(raw.get("hops")) if author["is_bot"] else 0
+        if hops:
+            author["hops"] = hops
         return author
     except Exception:
         return None

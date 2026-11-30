@@ -148,11 +148,12 @@ def test_deterministic_across_calls(tmp_path):
     home.mkdir()
     _make_bot_profile(home, "researcher", managed=True)
     first = bot_mode_probe.get_bot_mode_protocol_section(home)
-    # Even if the filesystem changes, the cached result must be byte-stable
-    # for the life of the process (prompt-cache invariant).
+    # Byte-stable while the capability surface is unchanged (prompt-cache invariant)...
+    assert bot_mode_probe.get_bot_mode_protocol_section(home) == first
+    # ...and a roster change, which re-stamps the epoch, rebuilds with the live roster rather than the
+    # process's first copy (an eternal Bot Chat would otherwise keep the stale roster under a new stamp).
     _make_bot_profile(home, "newbot", managed=True)
-    second = bot_mode_probe.get_bot_mode_protocol_section(home)
-    assert first == second
+    assert "`@newbot`" in bot_mode_probe.get_bot_mode_protocol_section(home)
 
 
 def test_never_raises_on_garbage(tmp_path, monkeypatch):

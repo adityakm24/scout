@@ -143,11 +143,16 @@ def key_event(combo: str) -> Tuple[Dict[str, Any], str]:
 
 
 class BrowserScreen:
-    """One DevTools session on the active tab. Use as a context manager."""
+    """One DevTools session on the active tab. Use as a context manager.
 
-    def __init__(self) -> None:
+    ``agent=True`` marks the Browser Agent's own sessions: every call checks the control lease, so
+    an action already under way stops at its next step once the person takes over, instead of
+    clicking, typing or capturing a screenshot over them for another second or two."""
+
+    def __init__(self, *, agent: bool = False) -> None:
         self._ids = itertools.count(1)
         self._ws = None
+        self._agent = agent
 
     def __enter__(self) -> "BrowserScreen":
         from websockets.sync.client import connect
@@ -157,9 +162,7 @@ class BrowserScreen:
             self._ws = connect(page["webSocketDebuggerUrl"], max_size=64 * 1024 * 1024, open_timeout=5)
         except OSError as exc:
             raise ScreenUnavailable(f"could not attach to the sandboxed browser: {exc}") from exc
-        width, height = VIEWPORT
-        self.call("Emulation.setDeviceMetricsOverride",
-                  {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False})
+        self._fit_window()
         from agent.agent_bridge.scope import active_scope
         if (scope := active_scope()) is not None and scope.location is not None:
             try:
@@ -173,7 +176,31 @@ class BrowserScreen:
         if self._ws is not None:
             self._ws.close()
 
+    def _fit_window(self) -> None:
+        """Make the page area itself VIEWPORT. A per-session ``setDeviceMetricsOverride`` lasted only
+        while that session was open, so the page flipped between 800 and the window's real 657 rows on
+        every agent action: the person's live view grew and shrank and the page reflowed under them.
+        Window bounds belong to the browser and stay put across sessions."""
+        try:
+            inner_w, inner_h, outer_w, outer_h = self.evaluate(
+                "[innerWidth, innerHeight, outerWidth, outerHeight]") or (0, 0, 0, 0)
+        except (ScreenUnavailable, TypeError, ValueError):
+            return
+        if (inner_w, inner_h) == VIEWPORT:
+            return
+        try:
+            window = self.call("Browser.getWindowForTarget")["windowId"]
+            self.call("Browser.setWindowBounds", {"windowId": window, "bounds": {
+                "width": VIEWPORT[0] + max(outer_w - inner_w, 0),
+                "height": VIEWPORT[1] + max(outer_h - inner_h, 0), "windowState": "normal"}})
+        except (ScreenUnavailable, KeyError):
+            pass
+
     def call(self, method: str, params: Optional[Dict[str, Any]] = None, timeout: float = 30) -> Dict[str, Any]:
+        if self._agent:
+            from tools.bot_desktop import lease
+            if lease.human_holds():
+                raise ScreenUnavailable("The person has taken control of the browser. Use action wait, then try again.")
         msg_id = next(self._ids)
         self._ws.send(json.dumps({"id": msg_id, "method": method, "params": params or {}}))
         while True:

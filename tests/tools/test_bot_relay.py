@@ -21,7 +21,7 @@ import pytest
 from tools import bot_relay
 from tools.bot_mode_dm import (
     MESSAGE_AGENT_TOOL_NAME,
-    ensure_message_agent_tool,
+    ensure_bot_mode_tools,
     message_agent_tool,
 )
 
@@ -345,7 +345,7 @@ def test_tool_injects_despite_legacy_soul_protocol(tmp_path):
     home = _managed_home(tmp_path, legacy_soul=True)
     assert bot_mode_probe.get_bot_mode_protocol_section(home) != ""
     agent = _FakeAgent(home)
-    assert ensure_message_agent_tool(agent) is True
+    assert ensure_bot_mode_tools(agent) is True
     assert [t["function"]["name"] for t in agent.tools] == [MESSAGE_AGENT_TOOL_NAME]
 
 

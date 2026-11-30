@@ -22,7 +22,9 @@ from gateway import hosted_rooms_common as common
 from gateway.hosted_rooms_common import compact_json
 
 
-MAX_DISCUSSION_MEMBERS = 6
+# Structural seat ceiling; the seats a NEW room may have are the configured bot_mode.max_group_members
+# (tools/bot_mode_policy.py, default 6), so lowering the cap never invalidates an existing room.
+MAX_DISCUSSION_MEMBERS = 12
 MIN_DISCUSSION_MEMBERS = 2
 MAX_DISCUSSION_ROUNDS = 3
 MAX_DISCUSSION_MESSAGES = 10
@@ -250,13 +252,22 @@ def _validate_member(raw: Any, index: int, known_profiles: set[str]) -> Discussi
     return DiscussionMember(member_id, profile, handle, display_name, target)
 
 
-def validate_roster(value: Any, *, local_profiles: Iterable[str]) -> tuple[DiscussionMember, ...]:
-    """Validate a frozen 2-6 member roster of profiles on this gateway."""
+def validate_roster(
+    value: Any, *, local_profiles: Iterable[str], max_members: int | None = None,
+) -> tuple[DiscussionMember, ...]:
+    """Validate a frozen roster of profiles on this gateway: 2 to ``max_members`` seats (default: the
+    configured group cap, the bound a room is created under)."""
+    if max_members is None:
+        from tools.bot_mode_policy import max_group_members
+
+        max_members = max_group_members()
+    max_members = min(max_members, MAX_DISCUSSION_MEMBERS)
     if not isinstance(value, list):
         raise DiscussionValidationError("members must be a list")
-    if not MIN_DISCUSSION_MEMBERS <= len(value) <= MAX_DISCUSSION_MEMBERS:
+    if not MIN_DISCUSSION_MEMBERS <= len(value) <= max_members:
         raise DiscussionValidationError(
-            f"members must contain between {MIN_DISCUSSION_MEMBERS} and {MAX_DISCUSSION_MEMBERS} entries")
+            f"members must contain between {MIN_DISCUSSION_MEMBERS} and {max_members} entries "
+            f"(a group chat seats at most {max_members} bots; bot_mode.max_group_members)")
     known_profiles = {_identifier(profile, label="local profile") for profile in local_profiles}
     members: list[DiscussionMember] = []
     targets: set[str] = set()
@@ -289,7 +300,8 @@ def validate_room(value: Any, *, local_profiles: Iterable[str]) -> DiscussionRoo
         raise DiscussionValidationError("room name is too long")
     gateway_id = _identifier(value.get("authority_gateway_id"), label="authority_gateway_id")
     authority_epoch = _positive_int(value.get("authority_epoch"), label="authority_epoch")
-    members = validate_roster(value.get("members"), local_profiles=local_profiles)
+    members = validate_roster(
+        value.get("members"), local_profiles=local_profiles, max_members=MAX_DISCUSSION_MEMBERS)
     return DiscussionRoom(room_id, name, members, gateway_id, authority_epoch)
 
 

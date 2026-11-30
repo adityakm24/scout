@@ -5,9 +5,14 @@ a registered peer gateway, or one on another Desktop-connected machine): the
 target is validated against the live roster, the attribution prefix is applied
 server-side, and the reply arrives later via the background-process completion
 notification (fire-and-forget). Containment: the schema is injected ONLY into a
-bot's canonical "Bot Chat" session on a Bot-Mode-managed install (same gate as
-``tools/bot_mode_probe.py``; never in the registry or any toolset), and dispatch
-re-checks that gate so a forged call returns a structured error. Transports:
+bot's canonical "Bot Chat" session or one of its group-room member sessions (titled
+``Group: …``) on a Bot-Mode-managed install (never in the registry or any toolset), and
+dispatch re-checks that gate so a forged call returns a structured error. A member session
+never gets a later completion wake — an out-of-round turn would land in the room engine's
+reply window — so its acks always ask for ``process(action="wait")`` inside the turn.
+``send_to_user_dm`` (group member sessions only) delivers into the bot's OWN Bot Chat over
+the same transports, as a hidden input row the Bot Chat answers by posting the message
+"From <group>: …". Transports:
 local → ``scout -p <name> chat --in ~ -c "Bot Chat" --create-if-missing -Q
 --query-file <tmp>``; peer → ``scout peer dm <peer>[/<name>] < <tmp>``; both via
 ``terminal_tool(background=True, notify_on_complete=True)``.
@@ -37,6 +42,9 @@ from typing import Any, Optional
 logger = logging.getLogger(__name__)
 
 MESSAGE_AGENT_TOOL_NAME = "message_agent"
+SEND_TO_USER_DM_TOOL_NAME = "send_to_user_dm"
+# Every schema this module injects, in injection order (tool-list bytes stay stable).
+BOT_MODE_TOOL_NAMES = (MESSAGE_AGENT_TOOL_NAME, SEND_TO_USER_DM_TOOL_NAME)
 
 # Message body cap — generous for real work, small enough that a runaway paste can't
 # turn one DM into a context bomb on the recipient.
@@ -54,6 +62,9 @@ _LIVE_WAIT_SECONDS = 300
 _PEER_TARGET_RE = re.compile(r"^([a-z0-9][a-z0-9_-]{0,63})/([a-zA-Z0-9][a-zA-Z0-9_-]{0,63})$")
 # Same shape as ``tools.bot_relay._HANDLE_RE`` (kept local: see import note above).
 _LOCAL_TARGET_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
+# Opening of a room-engine member prompt: the Desktop's group-round-prompt.ts
+# (``[Group chat: "<name>"]``) or gateway/hosted_room_discussion.py (``[Discussion: "<name>"]``).
+_GROUP_PROMPT_HEADER_RE = re.compile(r'^\[(?:Group chat|Discussion): "(.+?)"\]')
 
 
 def _default_home() -> str:
@@ -117,50 +128,115 @@ def message_agent_tool_schema() -> dict:
     }
 
 
-def message_agent_authorized(agent: Any) -> bool:
-    """The ``message_agent`` gate: a protocol-enabled agent whose session is a managed
-    Bot-Mode canonical Bot Chat. Session-stable, so it is prompt-cache safe to re-evaluate
-    on every tool-snapshot rebuild. Never raises."""
+def send_to_user_dm_tool_schema() -> dict:
+    """OpenAI-format schema for ``send_to_user_dm`` (injected into group member sessions only)."""
+    return {
+        "type": "function",
+        "function": {
+            "name": SEND_TO_USER_DM_TOOL_NAME,
+            "description": (
+                "From this group chat, post a message into YOUR OWN 1:1 Bot Chat with the user — the user's "
+                "DM with you. Use it when the user asks you to send, DM or report something to them privately "
+                "(\"send your results in our DM\"). Your Bot Chat posts it to the user attributed to this group "
+                "(\"From <group>: …\"). Only the user's own chat with you can be reached here; to message "
+                "another agent use message_agent. COMPOSE the message for the user (lead with the point; full "
+                "results, not a teaser). Then tell the room in one line that you sent it — do not paste the "
+                "same content into the room."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "message": {
+                        "type": "string",
+                        "description": (
+                            f"The message for the user (max {MESSAGE_MAX_CHARS} chars). Do not add the "
+                            "'From <group>:' attribution — it is added automatically."
+                        ),
+                    },
+                },
+                "required": ["message"],
+            },
+        },
+    }
+
+
+def _bot_mode_session_kind(agent: Any) -> str:
+    """``"bot_chat"`` for a canonical Bot Chat, ``"group"`` for a group-room member session,
+    ``""`` for anything else. Title-derived, so it is stable for the session's life."""
+    from tools.bot_mode_probe import BOT_CHAT_TITLE, GROUP_SESSION_TITLE_PREFIX
+
+    title = _session_title(agent)
+    if title == BOT_CHAT_TITLE:
+        return "bot_chat"
+    return "group" if title.startswith(GROUP_SESSION_TITLE_PREFIX) else ""
+
+
+# Which session kinds each injected tool belongs to.
+_TOOL_SESSION_KINDS = {MESSAGE_AGENT_TOOL_NAME: ("bot_chat", "group"), SEND_TO_USER_DM_TOOL_NAME: ("group",)}
+_TOOL_SCHEMAS = {MESSAGE_AGENT_TOOL_NAME: message_agent_tool_schema,
+                 SEND_TO_USER_DM_TOOL_NAME: send_to_user_dm_tool_schema}
+
+
+def _authorized_tool_names(agent: Any) -> list[str]:
+    """The Bot Mode tools this session may carry, in ``BOT_MODE_TOOL_NAMES`` order: a protocol-enabled
+    agent on a Bot-Mode-managed install, in a canonical Bot Chat or a group member session. Session-stable,
+    so it is prompt-cache safe to re-evaluate on every tool-snapshot rebuild. Never raises."""
     try:
         if not getattr(agent, "_bot_mode_protocol", True):
-            return False
-        from tools.bot_mode_probe import BOT_CHAT_TITLE, is_bot_mode_managed
+            return []
+        kind = _bot_mode_session_kind(agent)
+        if not kind:
+            return []
+        from tools.bot_mode_probe import is_bot_mode_managed
 
         # Managed-install check, NOT section non-emptiness: a SOUL.md carrying the
         # legacy protocol text gets an empty section but must still get the tool.
-        return _session_title(agent) == BOT_CHAT_TITLE and is_bot_mode_managed(_agent_home(agent))
+        if not is_bot_mode_managed(_agent_home(agent)):
+            return []
+        return [name for name in BOT_MODE_TOOL_NAMES if kind in _TOOL_SESSION_KINDS[name]]
     except Exception:  # pragma: no cover — must never break a turn
-        logger.debug("message_agent_authorized failed", exc_info=True)
-        return False
+        logger.debug("Bot Mode tool gate failed", exc_info=True)
+        return []
 
 
-def ensure_message_agent_tool(agent: Any) -> bool:
-    """Inject the ``message_agent`` schema into a Bot Chat agent's tool list (once per turn).
-    Idempotent and deterministic for the session's life (the gate is stable from the
-    first turn), so the tool list is byte-identical across turns — prompt-cache safe. Never raises."""
+def message_agent_authorized(agent: Any) -> bool:
+    """The ``message_agent`` gate (see ``_authorized_tool_names``)."""
+    return MESSAGE_AGENT_TOOL_NAME in _authorized_tool_names(agent)
+
+
+def bot_mode_tool_schemas(agent: Any) -> list[dict]:
+    """Schemas of every Bot Mode tool the gate authorizes for ``agent``, in injection order."""
+    return [_TOOL_SCHEMAS[name]() for name in _authorized_tool_names(agent)]
+
+
+def ensure_bot_mode_tools(agent: Any) -> bool:
+    """Inject the authorized Bot Mode schemas into the agent's tool list (once per turn). True when
+    any is present and dispatchable. Idempotent and deterministic for the session's life (the gate
+    is stable from the first turn), so the tool list is byte-identical across turns — prompt-cache
+    safe. Never raises."""
     try:
         if not getattr(agent, "_bot_mode_protocol", True):
             return False
-        tools = getattr(agent, "tools", None)
-        present = bool(tools) and any(
-            isinstance(t, dict) and t.get("function", {}).get("name") == MESSAGE_AGENT_TOOL_NAME
-            for t in tools
-        )
-        if not present:
-            if not message_agent_authorized(agent):
-                return False
+        present = {t.get("function", {}).get("name") for t in (getattr(agent, "tools", None) or [])
+                   if isinstance(t, dict)} & set(BOT_MODE_TOOL_NAMES)
+        authorized = None if present else _authorized_tool_names(agent)
+        if not present and not authorized:
+            return False
+        # Authorized once, injected once: a schema already present stays (and is not re-gated);
+        # only a session with none of them pays the gate and gets the full authorized set.
+        if authorized:
             if agent.tools is None:
                 agent.tools = []
-            agent.tools.append(message_agent_tool_schema())
+            agent.tools.extend(_TOOL_SCHEMAS[name]() for name in authorized)
         # Success means BOTH halves hold: a tool-surface rebuild (compaction, MCP refresh)
         # can keep the schema while valid_tool_names is republished without it, and an
         # advertised-but-nondispatchable tool sends the model hunting for shellouts (#96105).
         valid = getattr(agent, "valid_tool_names", None)
         if isinstance(valid, set):
-            valid.add(MESSAGE_AGENT_TOOL_NAME)
+            valid.update(present or authorized)
         return True
     except Exception:  # pragma: no cover — must never break a turn
-        logger.debug("ensure_message_agent_tool failed", exc_info=True)
+        logger.debug("ensure_bot_mode_tools failed", exc_info=True)
         return False
 
 
@@ -201,14 +277,15 @@ def message_agent_tool(target: str = "", message: str = "", task_id: Optional[st
     home = _agent_home(agent)
     try:
         from tools.bot_mode_probe import (
-            BOT_CHAT_TITLE, _display_name, _handle, _scout_root, _peers, _profile_name as _self_profile_name,
+            _display_name, _handle, _scout_root, _peers, _profile_name as _self_profile_name,
             _roster, is_bot_mode_managed,
         )
         from tools.bot_relay import BOT_CHAT_TURN_ARGS, _scout_backend
 
-        if _session_title(agent) != BOT_CHAT_TITLE:
-            return _err("message_agent is only available in a Bot Mode 'Bot Chat' session. "
-                        "This session is not one; do not retry.")
+        kind = _bot_mode_session_kind(agent)
+        if not kind:
+            return _err("message_agent is only available in a Bot Mode 'Bot Chat' session or a group chat "
+                        "member session. This session is neither; do not retry.")
         if not is_bot_mode_managed(home):
             return _err("This install is not Bot-Mode-managed (no bot roster); "
                         "message_agent is unavailable. Do not retry.")
@@ -234,11 +311,21 @@ def message_agent_tool(target: str = "", message: str = "", task_id: Optional[st
     raw_target = str(target or "").strip().lstrip("@")
     if not raw_target:
         return _roster_err("target is required.")
+    inbound = _inbound_bot_author(agent)
+    hops = _outgoing_hops(inbound)
+    limit = _max_delegation_hops(home)
+    if hops > limit:
+        return _hop_err(f"This request has already been passed between agents {hops - 1} time(s), the limit "
+                        f"(bot_mode.max_delegation_hops = {limit}). Do not message another agent for it: do the "
+                        "work yourself or answer with what you have — your answer goes back to the agent that "
+                        "asked you automatically.")
     # Sender signature: the friendly name when the bot has one (#89720); the @handle stays the routing alias.
     content = f"Message from 🤖 {_display_name(me, roster_homes.get(me, Path(home)))} (@{_handle(me)}): " + body
-    delivery = dict(task_id=task_id, agent=agent)
+    # A group member session is never woken later: the reply is collected inside this turn.
+    delivery = dict(task_id=task_id, agent=agent, wake=kind != "group")
     # Attribution for the recipient's memory hooks; the text prefix above stays the human-facing signature.
-    author = {"id": f"bot:{me}", "name": _handle(me), "is_bot": True}
+    # ``hops`` rides from the second hop on (an author without it is one hop from a person).
+    author = {"id": f"bot:{me}", "name": _handle(me), "is_bot": True, **({"hops": hops} if hops > 1 else {})}
 
     # Peer target: '<peer>/<agent>' or a bare registered peer name.
     peer_match = _PEER_TARGET_RE.match(raw_target)
@@ -274,6 +361,10 @@ def message_agent_tool(target: str = "", message: str = "", task_id: Optional[st
     is_local_shape = bool(_LOCAL_TARGET_RE.match(raw_target))
     if resolved is None and not is_local_shape and "@" not in raw_target:
         return _roster_err(f"Invalid target: {raw_target!r}.")
+    if resolved is not None and inbound is not None and inbound.get("id") == f"bot:{resolved}":
+        return _hop_err(f"@{_handle(resolved)} asked you for this, and your answer in this turn is delivered back "
+                        "to them automatically. Do not message_agent them back — just answer (agents bouncing a "
+                        "request back and forth is the loop this guard stops).")
     if resolved is None or resolved == me:
         # Unknown locally, or same-name target on ANOTHER connection (this gateway's 'default'
         # messaging the cloud 'default'): every Desktop-connected gateway is reachable via the
@@ -282,7 +373,9 @@ def message_agent_tool(target: str = "", message: str = "", task_id: Optional[st
         if relayed is not None:
             return relayed
         if resolved == me:
-            return _err("You can't message yourself. Pick a teammate from the roster.")
+            hint = (f" To reach the user's 1:1 chat with you, use {SEND_TO_USER_DM_TOOL_NAME}."
+                    if kind == "group" else "")
+            return _err(f"You can't message yourself. Pick a teammate from the roster.{hint}")
         return _roster_err(f"No teammate named '{raw_target}' on this install, on a connected "
                            "machine, or on a registered peer. Pick a name from the roster "
                            "(roles are listed in your system prompt).")
@@ -290,8 +383,107 @@ def message_agent_tool(target: str = "", message: str = "", task_id: Optional[st
                            stdin_file=False, profile_home=roster_homes[resolved], author=author, **delivery)
 
 
+def _inbound_bot_author(agent: Any) -> Optional[dict]:
+    """The bot that authored the turn now calling ``message_agent`` (``agent._turn_author``, set per
+    turn from the delivery that started it), or None when a person wrote it."""
+    author = getattr(agent, "_turn_author", None)
+    return author if isinstance(author, dict) and author.get("is_bot") else None
+
+
+def _outgoing_hops(inbound: Optional[dict]) -> int:
+    """Hop count a message sent from this turn carries: one more than the turn's own (a person's turn
+    is hop 0; a bot author without ``hops`` is hop 1)."""
+    if inbound is None:
+        return 1
+    try:
+        current = int(inbound.get("hops") or 1)
+    except (TypeError, ValueError):
+        current = 1
+    return max(current, 1) + 1
+
+
+def _max_delegation_hops(home: str) -> int:
+    from tools.bot_mode_policy import max_delegation_hops
+
+    return max_delegation_hops(home)
+
+
+def _hop_err(message: str) -> str:
+    from tools.bot_failure_reasons import HOP_LIMIT
+
+    return json.dumps({"error": message, "reason": HOP_LIMIT})
+
+
+def _group_name(agent: Any) -> str:
+    """Display name of the room this member session serves, read from the room engine's own prompt
+    header on the newest user rows (never from the model's arguments); "" when none is found."""
+    with contextlib.suppress(Exception):
+        rows = agent._session_db.get_messages(agent.session_id, latest=True, limit=40)
+        for row in reversed(rows or []):
+            content = row.get("content") if row.get("role") == "user" else None
+            if isinstance(content, list):
+                content = "".join(part.get("text") or "" for part in content if isinstance(part, dict))
+            match = _GROUP_PROMPT_HEADER_RE.match(content.lstrip()) if isinstance(content, str) else None
+            if match:
+                return " ".join(match.group(1).split())[:80]
+    return ""
+
+
+def send_to_user_dm_tool(message: str = "", task_id: Optional[str] = None, agent: Any = None) -> str:
+    """Post ``message`` from a group member session into the SAME bot's canonical Bot Chat. Returns a
+    JSON ack/error. Same transports as a local ``message_agent`` (live owner mailbox, else a ``-p <me>``
+    Bot Chat turn): the input row is ``hidden`` and asks the Bot Chat to post the message attributed
+    to the group, so the bot's reply — the role-alternating answer to that row — is the visible message."""
+    home = _agent_home(agent)
+    try:
+        from tools.bot_mode_probe import _handle, _profile_name, _roster, _scout_root, is_bot_mode_managed
+        from tools.bot_relay import BOT_CHAT_TURN_ARGS, _scout_backend
+
+        if _bot_mode_session_kind(agent) != "group":
+            return _err(f"{SEND_TO_USER_DM_TOOL_NAME} is only available in a Bot Mode group chat member session. "
+                        "This session is not one; do not retry.")
+        if not is_bot_mode_managed(home):
+            return _err("This install is not Bot-Mode-managed; your Bot Chat is unavailable. Do not retry.")
+    except Exception as exc:  # pragma: no cover — defensive
+        return _err(f"Bot Mode gate check failed: {exc}")
+
+    body = str(message or "").strip()
+    if not body:
+        return _err("message is required — compose what the user should read in your Bot Chat.")
+    if len(body) > MESSAGE_MAX_CHARS:
+        return _err(f"message too long ({len(body)} chars > {MESSAGE_MAX_CHARS}). "
+                    "Send the essentials; share large content as a file path instead.")
+
+    me = _profile_name(Path(home))
+    profile_home = dict(_roster(_scout_root(Path(home)))).get(me, Path(home))
+    group = _group_name(agent)
+    attribution = f"From {group}:" if group else "From our group chat:"
+    room = f' "{group}"' if group else ""
+    content = (
+        f"[Delivery from your group chat{room} — sent by you, not the user] In that group chat you chose to "
+        "send the user the message below here, in your 1:1 Bot Chat. Post it to the user now as your reply: "
+        f"begin with \"{attribution}\" and give the message in full as written. Do not redo the work and do "
+        "not comment on this note.\n\n" + body
+    )
+    raw = _start_delivery([_scout_backend(), "-p", me, *BOT_CHAT_TURN_ARGS], content, "your Bot Chat with the user",
+                          stdin_file=False, profile_home=profile_home, task_id=task_id, agent=agent,
+                          author={"id": f"bot:{me}", "name": _handle(me), "is_bot": True},
+                          display_kind="hidden", wake=False)
+    result = json.loads(raw)
+    if result.get("error"):
+        return raw
+    proc_id = result.get("process_id")
+    confirm = (f"Before ending your turn, confirm with process(action='wait', session_id='{proc_id}'): a clean "
+               "exit means it was posted; a failure means it was NOT delivered — say so in the room. "
+               if proc_id else "")
+    result["detail"] = (f"Handed to your Bot Chat with the user (their DM with you), which posts it as "
+                        f"\"{attribution} …\". {confirm}Then tell the room in one line that you sent it to "
+                        "the user's DM; do not paste the same content into the room. Do NOT resend.")
+    return json.dumps(result)
+
+
 def _try_relay_delivery(root: Path, raw_target: str, content: str, me: str, *,
-                        task_id: Optional[str], agent: Any) -> Optional[str]:
+                        task_id: Optional[str], agent: Any, wake: bool = True) -> Optional[str]:
     """Cross-connection delivery via the Desktop relay; None when the target doesn't
     resolve against the relay roster. The envelope is queued on disk for the Desktop
     to drain; a background waiter is spawned immediately so the relayed reply wakes
@@ -320,7 +512,8 @@ def _try_relay_delivery(root: Path, raw_target: str, content: str, me: str, *,
             # per the #93091 reason enum).
             return json.dumps({"error": str(exc), "reason": exc.reason})
         label = f"@{match['handle']} on {match['connection_label'] or match['connection_id']}"
-        raw = _spawn_delivery(waiter_command(root, envelope), label, delivery_id=envelope["id"], task_id=task_id, agent=agent)
+        raw = _spawn_delivery(waiter_command(root, envelope), label, delivery_id=envelope["id"], task_id=task_id,
+                              agent=agent, wake=wake)
         waiter_error = json.loads(raw).get("error")
         if not waiter_error:
             return raw
@@ -480,7 +673,8 @@ def _dm_delivery_id(dm_file: "str | os.PathLike") -> str:
     return hashlib.sha256(str(Path(dm_file).resolve()).encode()).hexdigest()
 
 
-def _admit_live_dm(profile_home: Path | None, dm_file: str, author: Optional[dict] = None) -> dict | None:
+def _admit_live_dm(profile_home: Path | None, dm_file: str, author: Optional[dict] = None,
+                   display_kind: Optional[str] = None) -> dict | None:
     """Pin intent before admission; retries may inspect, never change transport."""
     from tools.bot_live_delivery import deliver_to_live_owner, find_canonical_live_owner, read_delivery_result
     from utils import fsync_directory
@@ -496,7 +690,8 @@ def _admit_live_dm(profile_home: Path | None, dm_file: str, author: Optional[dic
             return None
         intent = dict(owner=owner, message=Path(dm_file).read_text(encoding="utf-8-sig"),
                       delivery_id=_dm_delivery_id(dm_file),
-                      **({"author": author} if author else {}))
+                      **({"author": author} if author else {}),
+                      **({"display_kind": display_kind} if display_kind else {}))
         try:
             fd = os.open(intent_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         except FileExistsError:
@@ -511,7 +706,8 @@ def _admit_live_dm(profile_home: Path | None, dm_file: str, author: Optional[dic
     record = read_delivery_result(home, intent["delivery_id"])
     if record is None:
         record = deliver_to_live_owner(home, intent["owner"], intent["message"],
-                                       delivery_id=intent["delivery_id"], author=intent.get("author"))
+                                       delivery_id=intent["delivery_id"], author=intent.get("author"),
+                                       display_kind=intent.get("display_kind"))
     return record
 
 
@@ -567,12 +763,14 @@ def _runner_argv(args: list[str]) -> tuple[Optional[str], str, str, list[str]] |
 
 
 def _run_delivery(argv: list[str], dm_file: str, *, stdin_file: bool,
-                  profile_home: Path | None = None, author: Optional[dict] = None) -> int:
+                  profile_home: Path | None = None, author: Optional[dict] = None,
+                  display_kind: Optional[str] = None) -> int:
     """Route to the live owner before attempting a CLI transport. Live deliveries
     retain their intent/payload and immutable receipt; only CLI/peer payloads are
     removed after consumption. The CLI turn window holds the profile lock, so two
     deliveries into one profile queue; a bounded wait ends in a 'target_busy' refusal.
     ``author`` rides to the child as SCOUT_TURN_AUTHOR; ``scout peer dm`` forwards it in the request body.
+    ``display_kind`` types the delivered input row, on the live owner and on the local CLI turn alike.
 
     Local (query-file) turns get one policy-gated retry (#93091 item 5): transient failures re-run the same
     session; a context_overflow re-run lets the retried turn's pre-API compaction pass compact the Bot Chat
@@ -585,16 +783,20 @@ def _run_delivery(argv: list[str], dm_file: str, *, stdin_file: bool,
         home = profile_home or _local_delivery_home(argv)
         if home is not None or os.path.exists(_live_intent_file(dm_file)):
             try:
-                record = _admit_live_dm(home, dm_file, author)
+                record = _admit_live_dm(home, dm_file, author, display_kind)
             except Exception as exc:
                 print(_live_outcome_unknown(dm_file, exc))
                 return 1
             if record is not None:
                 return _wait_live_dm(record["profile_home"], record["delivery_id"], dm_file=dm_file)
     try:
+        from scout_backend.quiet_single_query import TURN_DISPLAY_KIND_ENV
         from tools.bot_relay import delivery_env
 
         env = delivery_env(author, profile_home if not stdin_file else None)
+        env.pop(TURN_DISPLAY_KIND_ENV, None)
+        if display_kind and not stdin_file:
+            env[TURN_DISPLAY_KIND_ENV] = display_kind
         with _delivery_lock(argv, stdin_file=stdin_file):
             if not stdin_file:
                 return _run_local_turn(argv, dm_file, env=env)
@@ -608,13 +810,17 @@ def _run_delivery(argv: list[str], dm_file: str, *, stdin_file: bool,
 
 
 def _delivery_command(argv: list[str], dm_file: str, *, stdin_file: bool,
-                      profile_home: Path | None = None, author: Optional[dict] = None) -> str:
+                      profile_home: Path | None = None, author: Optional[dict] = None,
+                      display_kind: Optional[str] = None) -> str:
     """Build an argv-safe command for the cleanup-owning background runner:
-    ``--run-delivery [--author <json>] <mode> <dm_file> [--profile-home <path>] <argv...>``."""
+    ``--run-delivery [--author <json>] <mode> <dm_file> [--profile-home <path>] [--display-kind <kind>]
+    <argv...>``."""
     runner_argv = [sys.executable, str(Path(__file__).resolve()), "--run-delivery",
                    "stdin" if stdin_file else "query-file", dm_file]
     if profile_home is not None:
         runner_argv.extend(["--profile-home", str(Path(profile_home).resolve())])
+    if display_kind:
+        runner_argv.extend(["--display-kind", display_kind])
     runner_argv.extend(argv)
     if sys.platform == "win32":
         # The tracked local backend uses Git Bash on native Windows: forward slashes keep drive
@@ -628,19 +834,21 @@ def _delivery_command(argv: list[str], dm_file: str, *, stdin_file: bool,
 
 def _start_delivery(argv: list[str], content: str, label: str, *, stdin_file: bool,
                     task_id: Optional[str], agent: Any, profile_home: Path | None = None,
-                    author: Optional[dict] = None) -> str:
+                    author: Optional[dict] = None, display_kind: Optional[str] = None,
+                    wake: bool = True) -> str:
     """Create a DM file and transfer its cleanup ownership to the runner."""
     dm_file = _write_dm_file(content)
     if profile_home is not None:
         try:
-            record = _admit_live_dm(profile_home, dm_file, author)
+            record = _admit_live_dm(profile_home, dm_file, author, display_kind)
         except Exception as exc:
             return json.dumps({"status": "ambiguous", "delivery_id": _dm_delivery_id(dm_file),
                 "error": f"Live delivery admission could not be confirmed: {exc}. Do not resend.",
                 "evidence_file": dm_file})
         if record is not None:
-            command = _delivery_command(argv, dm_file, stdin_file=False, profile_home=profile_home, author=author)
-            notification = json.loads(_spawn_delivery(command, label, task_id=task_id, agent=agent))
+            command = _delivery_command(argv, dm_file, stdin_file=False, profile_home=profile_home, author=author,
+                                        display_kind=display_kind)
+            notification = json.loads(_spawn_delivery(command, label, task_id=task_id, agent=agent, wake=wake))
             result = dict(status=record["status"], delivery_id=record["delivery_id"], to=label,
                           detail="Durably queued for the live Bot Chat owner. Do NOT wait or resend; finish your turn.")
             if notification.get("error"):
@@ -654,25 +862,28 @@ def _start_delivery(argv: list[str], content: str, label: str, *, stdin_file: bo
                     result["detail"] = f"Durably queued for the live Bot Chat owner. Do NOT resend. {notification['detail']}"
             return json.dumps(result)
     try:
-        command = _delivery_command(argv, dm_file, stdin_file=stdin_file, profile_home=profile_home, author=author)
+        command = _delivery_command(argv, dm_file, stdin_file=stdin_file, profile_home=profile_home, author=author,
+                                    display_kind=display_kind)
     except BaseException:
         _unlink_dm_file(dm_file)
         raise
-    return _spawn_delivery(command, label, dm_file=dm_file, task_id=task_id, agent=agent)
+    return _spawn_delivery(command, label, dm_file=dm_file, task_id=task_id, agent=agent, wake=wake)
 
 
 def _spawn_delivery(command: str, label: str, *, dm_file: Optional[str] = None, delivery_id: Optional[str] = None,
-                    task_id: Optional[str], agent: Any) -> str:
+                    task_id: Optional[str], agent: Any, wake: bool = True) -> str:
     """Launch the cleanup-owning runner and transfer file ownership on ack. ``dm_file``
     is None for relay deliveries (the waiter watches a reply file; envelope artifacts
     are owned/swept by ``tools/bot_relay.py``), which pass the envelope id as ``delivery_id``
     instead. The ack is ``queued`` + ``delivery_id`` like the live-owner branch: hand-off
-    to a background process, never a delivery receipt."""
+    to a background process, never a delivery receipt. ``wake=False`` (a group member
+    session) arms no completion wake and no durable delivery row: the outcome is retrieved
+    with ``process(action="wait")`` inside the sending turn, the room engine's reply window."""
     transferred = False
     try:
         from tools.terminal_tool import terminal_tool
 
-        raw = terminal_tool(command, background=True, notify_on_complete=True, task_id=task_id,
+        raw = terminal_tool(command, background=True, notify_on_complete=wake, task_id=task_id,
                             workdir=str(Path(__file__).resolve().parent.parent), _host_local=True,
                             _completion_output_chars=REPLY_COMPLETION_CHARS)
         try:
@@ -692,17 +903,21 @@ def _spawn_delivery(command: str, label: str, *, dm_file: Optional[str] = None, 
             return _err(f"Delivery to {label} failed to start: no process id returned")
         # From here the background runner owns the file (removed after the consumer finishes).
         transferred = True
-        if parsed.get("notify_on_complete") is False:
+        poll = not wake or parsed.get("notify_on_complete") is False
+        if poll:
             # terminal_tool refused the completion promise: this session (api_server, one-shot
             # runner) cannot receive an async completion, so the recipient's reply would never
-            # be injected here (#101142). Say so and name the return path the surface supports.
-            detail = (f"Message handed to a background delivery process for {label}, but THIS session "
-                      "cannot receive completion notifications, so the reply will NOT arrive on its own. "
+            # be injected here (#101142) — or the sender is a group member session, which must
+            # not be woken later. Say so and name the return path the surface supports.
+            why = ("THIS session cannot receive completion notifications" if wake
+                   else "a group chat session is never woken later")
+            detail = (f"Message handed to a background delivery process for {label}, but {why}, "
+                      "so the reply will NOT arrive on its own. "
                       f"Before ending your turn, retrieve the outcome with process(action='wait', "
                       f"session_id='{proc_id}') — its output is the reply (relay it, attributed to that "
                       "agent) or the delivery failure (report it; the message was NOT delivered); "
                       "if wait returns status=timeout, call wait again until the process exits.")
-            if _persist_reply_when_done(proc_id, agent):
+            if wake and _persist_reply_when_done(proc_id, agent):
                 detail += (" Its outcome is also saved into this session's transcript as a delivery row "
                            "when the process exits, so it survives even if the turn ends first.")
         else:
@@ -715,7 +930,7 @@ def _spawn_delivery(command: str, label: str, *, dm_file: Optional[str] = None, 
             "status": "queued",
             "delivery_id": delivery_id or (_dm_delivery_id(dm_file) if dm_file else ""),
             "to": label,
-            "reply_delivery": "poll" if parsed.get("notify_on_complete") is False else "notification",
+            "reply_delivery": "poll" if poll else "notification",
             "detail": detail,
             "process_id": proc_id,
             "queued_at": int(time.time()),
@@ -811,10 +1026,13 @@ def _delivery_main(args: list[str]) -> int:
         if author is None:
             return 2
     try:
-        profile_home = None
+        profile_home = display_kind = None
         if len(argv) >= 2 and argv[0] == "--profile-home":
             profile_home, argv = Path(argv[1]), argv[2:]
-        return _run_delivery(argv, dm_file, stdin_file=mode == "stdin", profile_home=profile_home, author=author)
+        if len(argv) >= 2 and argv[0] == "--display-kind":
+            display_kind, argv = argv[1], argv[2:]
+        return _run_delivery(argv, dm_file, stdin_file=mode == "stdin", profile_home=profile_home, author=author,
+                             display_kind=display_kind)
     except Exception as exc:
         # Every refusal ships a typed reason on stdout so the completion notification carries it
         # back to the sender (#93091): 'target_busy' from the queue's bounded wait, otherwise the
