@@ -424,6 +424,21 @@ def _recover_stale_codex_reasoning(agent: Any, _retry: TurnRetryState, messages:
     return True
 
 
+def _strip_signed_thinking(message: Dict[str, Any]) -> bool:
+    """Drop the replayed thinking from one outgoing message. Thinking reaches the wire from
+    ``reasoning_details`` and from the interleaved ``anthropic_content_blocks``; stripping only the
+    first left the signed block in place and the retry failed exactly like the first call. The
+    block list is rebuilt, not edited, because it is shared with the canonical message."""
+    stripped = message.pop("reasoning_details", None) is not None
+    blocks = message.get("anthropic_content_blocks")
+    if isinstance(blocks, list):
+        kept = [b for b in blocks if not (isinstance(b, dict) and b.get("type") in ("thinking", "redacted_thinking"))]
+        if len(kept) != len(blocks):
+            message["anthropic_content_blocks"] = kept
+            stripped = True
+    return stripped
+
+
 def _recover_format_errors(
     agent: Any, api_error: Exception, classified: Any, _retry: TurnRetryState,
     messages: List[Dict[str, Any]], api_messages: Any,
@@ -435,11 +450,7 @@ def _recover_format_errors(
     # ``reasoning_details`` from ``api_messages`` only, never ``messages`` (state.db).
     if classified.reason == FailoverReason.thinking_signature and not _retry.thinking_sig_retry_attempted:
         _retry.thinking_sig_retry_attempted = True
-        _api_stripped = 0
-        for _m in api_messages:
-            if isinstance(_m, dict) and "reasoning_details" in _m:
-                _m.pop("reasoning_details", None)
-                _api_stripped += 1
+        _api_stripped = sum(_strip_signed_thinking(_m) for _m in api_messages if isinstance(_m, dict))
         _vlines(agent, "⚠️  Thinking block signature invalid, stripped reasoning_details from api_messages for retry...")
         logger.warning(
             "%sThinking block signature recovery: stripped "
@@ -478,6 +489,13 @@ def _recover_format_errors(
                 agent.log_prefix,
             )
             return True
+
+    # Same one-shot downgrade for Anthropic server-side context editing / compaction.
+    from agent.anthropic_context_management import recover_context_management_rejection
+    if recover_context_management_rejection(agent, api_error, _retry):
+        _vlines(agent, "⚠️  Anthropic rejected context_management — disabled for this session, "
+                       "local compression stays active. Retrying...")
+        return True
 
     # llama.cpp ``json-schema-to-grammar`` rejects regex escapes and most ``format``
     # values: strip ``pattern``/``format`` from ``agent.tools``, retry once.
@@ -1153,39 +1171,19 @@ def compute_error_backoff(
     is_zai_coding_overload: bool, base_url: Any, model: Any,
 ) -> float:
     """Pick the wait before the next API retry and announce it. Retry-After wins for
-    rate limits and any other retryable error (capped at 600s: Anthropic Tier 1 buckets
-    reset in ~171s, so a 120s cap re-tripped the limit); otherwise jittered backoff,
+    rate limits and any other retryable error (capped by ``network.max_retry_after_seconds``,
+    the same ceiling the recovery ladder uses); otherwise jittered backoff,
     replaced by the adaptive policy for 429s / Z.AI overloads. Normal retries are
     buffered; long Z.AI Coding waits surface immediately."""
     # Imported lazily so tests that patch ``agent.retry_utils.jittered_backoff`` /
     # ``adaptive_rate_limit_backoff`` (incl. the run_agent conftest fast-backoff fixture) intercept.
-    from agent.retry_utils import adaptive_rate_limit_backoff, jittered_backoff, parse_retry_after_seconds
+    from agent.retry_utils import adaptive_rate_limit_backoff, jittered_backoff, provider_retry_after_seconds
 
     # Respect Retry-After on every retryable provider error, not just 429s. Retryable
     # 5xx responses (e.g. Cloudflare 520/524) also carry the header or a structured
     # ``retry_after`` problem-detail body field; ignoring either turns an origin
     # outage into a retry storm.
-    _retry_after = parse_retry_after_seconds(
-        getattr(getattr(api_error, "response", None), "headers", None)
-    )
-    if _retry_after is None:
-        _error_body = getattr(api_error, "body", None)
-        if isinstance(_error_body, dict):
-            # Some providers nest it as error.retry_after (the same unwrap
-            # extract_api_error_context uses), others put it at the top level.
-            _nested = _error_body.get("error")
-            _payload = _nested if isinstance(_nested, dict) else _error_body
-            _retry_after = parse_retry_after_seconds(_payload.get("retry_after"))
-    if _retry_after is not None:
-        # Cap at 10 minutes. Anthropic Tier 1 input-token buckets reset in ~171s, so a 120s cap
-        # caused us to retry before the actual reset window and re-trip the limit. 600s covers all
-        # realistic provider reset windows while still rejecting pathological values. (#26293)
-        _retry_after = min(_retry_after, 600)
-        if _retry_after <= 0:
-            # A zero/expired cooldown (retry-after: 0, or an HTTP-date in the
-            # past, which the parser clamps to 0.0) carries no usable wait —
-            # treat it as absent so we never hot-loop the provider.
-            _retry_after = None
+    _retry_after = provider_retry_after_seconds(api_error, agent)
     wait_time = _retry_after if _retry_after is not None else jittered_backoff(retry_count, base_delay=2.0, max_delay=60.0)
     _backoff_policy = None
     _adaptive = is_rate_limited or is_zai_coding_overload
@@ -1210,7 +1208,7 @@ def compute_error_backoff(
             f"⏳ Retrying in {wait_time:.1f}s (attempt {retry_count}/{max_retries})..."
         )
         if _retry_after is not None and _retry_after > 60:
-            # A 5xx Retry-After can now reach the 600s cap; buffering that wait
+            # A 5xx Retry-After can reach the max_retry_after_seconds cap; buffering that wait
             # would leave the user silent for minutes, so surface long provider
             # cooldowns immediately (mirrors the zai_coding_overload_long path).
             agent._emit_diagnostic_status(_retry_status)

@@ -27,6 +27,9 @@ DELIVERY_DIR_NAME = "bot_live_delivery"
 _SEQUENCE_FILE = ".sequence"
 _OWNER_KEYS = ("profile_home", "session_id", "lease_id", "live_session_id")
 _TERMINAL = frozenset({"settled", "failed", "cancelled", "ambiguous"})
+# How the owner persists the delivered input row. ``hidden``: model-facing only, so the Bot's
+# reply is the one visible message (a group member posting into its own Bot Chat).
+DISPLAY_KINDS = frozenset({"hidden"})
 
 
 def find_canonical_owner(profile_home: Path | str) -> dict[str, Any] | None:
@@ -197,7 +200,7 @@ def _write(path: Path, record: dict[str, Any]) -> None:
 def deliver_to_live_owner(
     profile_home: Path | str, owner: dict[str, Any], message: str,
     *, delivery_id: str | None = None, author: dict[str, Any] | None = None,
-    notification_category: str = "result",
+    notification_category: str = "result", display_kind: str | None = None,
 ) -> dict[str, Any]:
     """Return durable admission immediately, without waiting for the owner.
 
@@ -207,13 +210,16 @@ def deliver_to_live_owner(
     pinned = _owner(profile_home, owner)
     if not isinstance(message, str):
         raise ValueError("message must be a string")
+    if display_kind is not None and display_kind not in DISPLAY_KINDS:
+        raise ValueError(f"unsupported delivery display kind: {display_kind!r}")
     key = _delivery_id(delivery_id if delivery_id is not None else uuid.uuid4().hex)
     with _locked(profile_home) as root:
         path = root / f"{key}.json"
         existing = _read(path)
         if existing is not None:
             if (existing["owner"] != pinned or existing["message"] != message or existing.get("author") != author
-                    or existing.get("notification_category", "result") != notification_category):
+                    or existing.get("notification_category", "result") != notification_category
+                    or existing.get("display_kind") != display_kind):
                 raise ValueError("delivery id already belongs to a different payload")
             return existing
         record = dict(delivery_id=key, id=key, owner=pinned, **pinned,
@@ -221,6 +227,8 @@ def deliver_to_live_owner(
                       sequence=_next_sequence(root), **({"author": dict(author)} if author else {}))
         if notification_category == "diagnostic":
             record["notification_category"] = notification_category
+        if display_kind is not None:
+            record["display_kind"] = display_kind
         _write(path, record)
         return record
 

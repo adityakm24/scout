@@ -2613,7 +2613,7 @@ tips:
   t072: "Defina display.compact: true para reduzir o espaço em branco na saída e ver informações mais densas."
   t073: "Defina display.busy_input_mode: queue para colocar mensagens na fila em vez de interromper o agente, ou steer para injetá-las durante a execução via /steer."
   t074: "Defina display.resume_display: minimal para pular a recapitulação completa da conversa ao retomar uma sessão."
-  t075: "Defina compression.threshold: 0.50 para controlar quando a compressão automática é acionada (padrão: 50% do contexto)."
+  t075: "Defina compression.threshold: 0.50 para controlar quando a compressão automática é acionada (padrão: 50% do contexto; 75% em janelas abaixo de 512K)."
   t076: "Defina agent.max_turns: 1000 para permitir que o agente execute mais etapas de chamada de ferramenta por turno."
   t077: "Defina file_read_max_chars: 200000 para aumentar o conteúdo máximo por chamada de read_file."
   t078: "Defina approvals.mode: smart para que um LLM aprove automaticamente comandos seguros e negue automaticamente os perigosos."

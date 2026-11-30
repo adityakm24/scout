@@ -718,6 +718,7 @@ class TestUpdateCheckEndpoint:
     def test_git_install_reports_behind_count(self, monkeypatch):
 
         monkeypatch.setattr(_cfg_mod, "detect_install_method", lambda *a, **k: "git")
+        monkeypatch.setattr("scout_backend.update_contract.developer_checkout_refusal", lambda _root: None)  # receipt-less test checkout
         # Stub the shared checker so the contract is deterministic (no network).
         import scout_backend.banner as banner
 

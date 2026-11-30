@@ -2630,7 +2630,7 @@ tips:
   t072: "Állítsd be a display.compact: true értéket, hogy kevesebb üres hellyel, sűrűbben jelenjenek meg az információk."
   t073: "Állítsd be a display.busy_input_mode: queue értéket, hogy az üzenetek sorba kerüljenek az ügynök megszakítása helyett, vagy a steer értéket, hogy futás közben a /steer paranccsal add át őket."
   t074: "Állítsd be a display.resume_display: minimal értéket, hogy munkamenet folytatásakor kimaradjon a teljes beszélgetés-összefoglaló."
-  t075: "Állítsd be a compression.threshold: 0.50 értéket, hogy szabályozd, mikor induljon az automatikus tömörítés (alapértelmezés: a kontextus 50%-a)."
+  t075: "Állítsd be a compression.threshold: 0.50 értéket, hogy szabályozd, mikor induljon az automatikus tömörítés (alapértelmezés: a kontextus 50%-a; 512K alatti ablakoknál 75%)."
   t076: "Állítsd be az agent.max_turns: 1000 értéket, hogy az ügynök körönként több eszközhívási lépést tehessen."
   t077: "Állítsd be a file_read_max_chars: 200000 értéket, hogy megnöveld a read_file hívásonkénti maximális tartalmat."
   t078: "Állítsd be az approvals.mode: smart értéket, hogy egy LLM automatikusan jóváhagyja a biztonságos parancsokat, és elutasítsa a veszélyeseket."

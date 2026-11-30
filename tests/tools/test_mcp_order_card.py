@@ -80,6 +80,9 @@ def test_an_order_is_shown_and_only_placed_on_approval(shop, reply, monkeypatch)
 
 @pytest.mark.parametrize("tool, args", [
     ("create_order", {"confirmOrder": False}),  # the merchant's own bill preview
+    ("create_order", {"confirmOrder": "false"}),
+    ("create_order", {"confirmOrder": 0}),
+    ("create_order", {"confirmOrder": None}),
     ("create_order", {}),
     ("search_products", {"query": "milk"}),
 ])
@@ -87,6 +90,14 @@ def test_previews_and_reads_never_ask(shop, tool, args):
     ran, asked, _ = shop
     mcp_tool_handlers._make_tool_handler("shop", tool, 5)(args)
     assert asked == [] and ran == ["shop"]
+
+
+@pytest.mark.parametrize("confirm", ["yes", 1, "True ", "1", ["true"], {"v": True}])
+def test_any_confirm_value_but_an_explicit_off_needs_approval(shop, confirm):
+    """Only an absent or explicitly-off commit flag is the merchant's preview; a merchant server may
+    read any other value as "confirm", so it must reach the order card (it fails closed)."""
+    ran, asked, _ = shop
+    assert "did not approve" in _place({"confirmOrder": confirm}) and ran == [] and len(asked) == 1
 
 
 def test_an_unattended_run_cannot_order(shop, monkeypatch):

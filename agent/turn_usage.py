@@ -265,6 +265,7 @@ def record_response_usage(
                 if cost_result.status == "included" else None,
                 model=agent.model,
                 api_call_count=1,
+                web_search_requests=canonical_usage.web_search_requests,
             )
         except Exception as e:  # silent loss here undercounts analytics
             logger.debug(

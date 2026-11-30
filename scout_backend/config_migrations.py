@@ -808,7 +808,7 @@ MIGRATIONS: Tuple[Tuple[int, Callable[[Dict[str, Any], bool], None]], ...] = (
         added="removed compression.threshold_tokens: 256000 (the old default)",
         message=(
             "  ✓ Removed compression.threshold_tokens: 256000 — the old default. Compaction "
-            "follows compression.threshold (50% of the window) again. Set threshold_tokens "
+            "follows compression.threshold (50% of the window; 75% below 512K) again. Set threshold_tokens "
             "to a token count to cap it on purpose."))),
     # 47 → 48: a saved old-default sandbox image is dropped so the file follows the new default (see _migrate_to_48).
     (48, _migrate_to_48),

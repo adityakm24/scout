@@ -9,16 +9,23 @@ Spawn a subagent with an isolated context + terminal session.
 
 - **Single:** `delegate_task(goal, context)`.
 - **Batch:** `delegate_task(tasks=[{goal, ...}, ...])` runs children in
-  parallel, capped by `delegation.max_concurrent_children` (default 3).
-- **Background:** `delegate_task(background=true)` returns a handle
+  parallel, capped by `delegation.max_concurrent_children` (default 10).
+- **Background:** every top-level `delegate_task` call runs in the
+  background (the `background` argument is ignored): it returns a handle
   immediately and keeps the parent loop going; the child's result
-  re-enters the conversation as a new turn when it finishes.
+  re-enters the conversation as a new turn when it finishes. An
+  orchestrator child delegating further runs its workers synchronously.
 - **Roles:** `leaf` (default; cannot re-delegate) vs `orchestrator`
-  (can spawn its own workers, bounded by `delegation.max_spawn_depth`).
-- **Not durable.** A backgrounded child is still process-local — if the
-  parent process exits, the child is lost. For work that must outlive
-  the process, use `cronjob` or
-  `terminal(background=True, notify_on_complete=True)`.
+  (can spawn its own workers, bounded by `delegation.max_spawn_depth`,
+  default 1 = flat, so raise it to 2+ for orchestration).
+- **The run is not resumed, the outcome is durable.** If the parent
+  process exits, the child stops and is never re-run (it may have half
+  done its work). Its dispatch row in the profile's `state.db`
+  (`async_delegations`) survives: on the next start the owning session
+  receives a completion with status `unknown`, the reason, any child
+  results already recorded, and transcript tails, so the parent never
+  waits forever. For work that must keep running across a restart, use
+  `cronjob` or `terminal(background=True, notify_on_complete=True)`.
 
 Config: `delegation.*` in `config.yaml`.
 

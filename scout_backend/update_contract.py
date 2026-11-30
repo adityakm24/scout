@@ -146,6 +146,28 @@ def evaluate_update_admission(project_root: Path) -> Optional[UpdateRefusal]:
     return None
 
 
+def developer_checkout_refusal(project_root: Path) -> Optional[UpdateRefusal]:
+    """Refuse a git checkout no installer produced.
+
+    Every supported installer (install.sh, install.ps1, the desktop and Tauri bootstraps) writes
+    ``.scout-bootstrap-complete`` into the checkout it creates, and a manual clone never grows one.
+    Without it the tree is a developer's working copy: the updater would switch its branch, stash its
+    edits and, on a diverged branch, ``reset --hard`` it to origin. ``scout update --force`` opts in.
+    """
+    from scout_backend.source_stamp import BOOTSTRAP_RECEIPT
+
+    root = Path(project_root)
+    if not (root / ".git").exists() or (root / BOOTSTRAP_RECEIPT).exists():
+        return None
+    message = (
+        f"✗ {root} is a developer checkout (a git clone with no installer receipt, {BOOTSTRAP_RECEIPT}).\n"
+        "  The updater can switch its branch, stash its edits and reset a diverged branch to origin,\n"
+        "  so it leaves this checkout alone. Update it with git yourself, or run\n"
+        "  `scout update --force` to let the updater rewrite it anyway."
+    )
+    return UpdateRefusal(code="developer-checkout", message=message, update_command="scout update --force")
+
+
 def record_refusal_receipt(refusal: UpdateRefusal) -> None:
     """Write a minimal ``refused`` receipt for a blocked update attempt.
 

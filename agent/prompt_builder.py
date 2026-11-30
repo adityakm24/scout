@@ -198,6 +198,9 @@ def build_memory_guidance(
         frame = (
             "You have persistent memory, carried across sessions and loaded "
             "into each new session's context; the memory tool's schema defines what belongs there. "
+            "MEMORY is an index: a '[note:<slug>]' line points to a topic note you open with "
+            "memory(action='read') when it is relevant, and memory(action='recall') searches notes "
+            "and the entity graph when past context may matter. "
         )
     else:
         frame = (
@@ -264,6 +267,14 @@ SKILLS_GUIDANCE = (
 
 # Options written into a reply are dead prose the user can't pick; `clarify` renders them as
 # pickable rows with a free-text "Other" row. Only reaches sessions that load clarify (interactive).
+# Scout's users are not developers: a failed tool is reported as what didn't work and what happens
+# next, never as the function, tool or exception that failed (#bots-plain-errors, 2026-11-30).
+PLAIN_FAILURE_GUIDANCE = (
+    "When a tool or step fails, tell the user in plain words what you couldn't do and what you'll "
+    "do instead. Don't name internal tools, functions, files or error messages unless the user asks "
+    "for the technical details, and don't retry a failing step more than once before saying so."
+)
+
 CLARIFY_GUIDANCE = (
     "When you ask the user to choose between options (product variants, plans, times), call `clarify` with the "
     "options in `choices` instead of writing them as a list in your reply."

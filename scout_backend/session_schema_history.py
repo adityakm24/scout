@@ -246,6 +246,7 @@ SCHEMA_HISTORY: dict[str, _TableHistory] = {
             ('+', 'tool_call_uids', 'absorbed_message_uids'),
             ('+', 'tool_call_uid', 'tool_call_uids'),
         )),
+        ('17 2026-11-30T00:00Z server-blocks', (('+', 'anthropic_server_blocks', 'tool_call_uid'),)),
         ),
     ),
     "session_model_usage": _TableHistory(
@@ -263,6 +264,7 @@ SCHEMA_HISTORY: dict[str, _TableHistory] = {
             ('+', 'cost_source', 'cost_status'),
         )),
         ('02 2026-07-16T11:23Z eb6aa03609', (('+', 'task', 'billing_mode'),)),
+        ('03 2026-11-30T00:00Z server-tool-billing', (('+', 'web_search_requests', 'last_seen'),)),
         ),
     ),
 }

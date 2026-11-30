@@ -102,6 +102,11 @@ class ProviderProfile:
     # other providers (including an unregistered fallback) get ordinary details only.
     native_reasoning_details_type: str | None = None
 
+    # Provider-native progressive tool disclosure this provider's API offers, by strategy key in
+    # ``agent/tool_disclosure.py`` (e.g. ``"native_anthropic"`` = server tool search with
+    # ``defer_loading``). "" = none: the route uses Scout's tool_search bridge.
+    native_tool_disclosure: str = ""
+
     # ── External-process providers (auth_type="external_process") ──
     # An agent CLI driven over stdio (ACP) rather than an HTTP endpoint. These
     # describe how to launch it; scout_backend/auth.py's

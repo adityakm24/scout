@@ -2,10 +2,12 @@
 """Commute ETA-Sync Tools: Dual-Timeline Spatial Orchestration & Saved Locations.
 
 Manages arrival-timed actions (deliveries, home automation, notifications) by synchronizing
-user travel time (native on-device MapKit/GPS tracking) with live dynamic merchant/service ETAs,
-and provides persistent named location storage (Home, Work, Gym, etc.) with automatic address geocoding.
+user travel time (device GPS fixes routed by ``tools.device_location_tool``) with live dynamic
+merchant/service ETAs, and provides persistent named location storage (Home, Work, Gym, etc.)
+with automatic address geocoding.
 """
 
+import copy
 import difflib
 import json
 import logging
@@ -14,13 +16,15 @@ import re
 import threading
 import time
 import uuid
-import urllib.parse
-import urllib.request
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from scout_constants import get_scout_home
+from tools.device_location_tool import last_device_fix, nominatim_get
 from tools.registry import registry, tool_error
+from tools.tool_risk import ToolRisk
+from utils import atomic_json_write
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +33,16 @@ ROAD_DETOUR = 1.35
 CITY_DRIVE_KMH = 20.0
 CITY_TWO_WHEELER_KMH = 25.0
 WALKING_KMH = 4.5
-_BACKGROUND_LOCATION_LOCK = threading.Lock()
+# Every read-modify-write of the active session or the saved locations holds this. Re-entrant:
+# the background GPS update refreshes through get_commute_eta_sync_status while holding it.
+_ACTIVE_SYNC_LOCK = threading.RLock()
+# A trip that has gone this long without a location check is over, whatever its status says: the
+# user arrived or gave up without a "stop". Left alone it blocked every later ETA question
+# (a home-and-order trip stayed "tracking" for a month and the agent refused to replace it).
+STALE_SESSION_SECONDS = 6 * 60 * 60
+
+# Last session parsed or written per state file, so an unreadable file does not read as "idle".
+_LAST_GOOD_SYNC: Dict[str, Dict[str, Any]] = {}
 
 
 def _storage_path() -> Path:
@@ -44,72 +57,161 @@ def _locations_path() -> Path:
     return loc_dir / "saved_locations.json"
 
 
-CODE_ALPHABET_ = "23456789CFGHJMPQRVWX"
+# Open Location Code ("plus code"): digit pairs of latitude and longitude at these cell sizes.
+_OLC_ALPHABET = "23456789CFGHJMPQRVWX"
+_OLC_PAIR_DEGREES = (20.0, 1.0, 0.05, 0.0025, 0.000125)
+_OLC_SEPARATOR_POSITION = 8
+_PLUS_CODE_RE = re.compile(r"\b([2-9CFGHJMPQRVWX]{4,8}\+[2-9CFGHJMPQRVWX]{2,4})\b", re.I)
 
 
-def _decode_plus_code(code: str, ref_lat: float = 12.97, ref_lng: float = 77.59) -> Optional[Tuple[float, float]]:
-    """Decode a Google Plus Code (e.g. 'XJV8+WPW' or full 10-char code) to lat, lng."""
-    code = code.strip().upper()
-    if "+" not in code:
+class PlusCodeNeedsReference(ValueError):
+    """A short plus code names a cell relative to a nearby place, and none was available."""
+
+
+def _olc_center(digits: str) -> Optional[Tuple[float, float]]:
+    """Centre of the cell a full code's digits (no separator) name; grid digits past 10 ignored."""
+    digits = digits[:10]
+    if len(digits) < 2 or len(digits) % 2 or any(c not in _OLC_ALPHABET for c in digits):
         return None
-    plus_idx = code.index("+")
-    if plus_idx < 8:
-        lat_val = ref_lat + 90.0
-        lng_val = ref_lng + 180.0
-        d1 = int(lat_val / 20.0)
-        lat_rem = lat_val - d1 * 20.0
-        d2 = int(lng_val / 20.0)
-        lng_rem = lng_val - d2 * 20.0
-        d3 = int(lat_rem)
-        d4 = int(lng_rem)
-        prefix = f"{CODE_ALPHABET_[d1]}{CODE_ALPHABET_[d2]}{CODE_ALPHABET_[d3]}{CODE_ALPHABET_[d4]}"
-        full_code = prefix + code
-    else:
-        full_code = code
-
-    clean = full_code.replace("+", "")
-    lat = -90.0
-    lng = -180.0
-    lat_res = 20.0
-    lng_res = 20.0
-    for i in range(0, min(len(clean), 10), 2):
-        if clean[i] not in CODE_ALPHABET_ or clean[i+1] not in CODE_ALPHABET_:
-            return None
-        lat += CODE_ALPHABET_.index(clean[i]) * lat_res
-        lng += CODE_ALPHABET_.index(clean[i+1]) * lng_res
-        lat_res /= 20.0
-        lng_res /= 20.0
-
-    center_lat = lat + (lat_res * 20.0) / 2.0
-    center_lng = lng + (lng_res * 20.0) / 2.0
-    return round(center_lat, 6), round(center_lng, 6)
+    if _OLC_ALPHABET.index(digits[0]) > 8 or _OLC_ALPHABET.index(digits[1]) > 17:
+        return None
+    lat = lng = 0.0
+    for i in range(0, len(digits), 2):
+        size = _OLC_PAIR_DEGREES[i // 2]
+        lat += _OLC_ALPHABET.index(digits[i]) * size
+        lng += _OLC_ALPHABET.index(digits[i + 1]) * size
+    half = _OLC_PAIR_DEGREES[len(digits) // 2 - 1] / 2.0
+    return lat - 90.0 + half, lng - 180.0 + half
 
 
-_GEOCODE_CACHE: Dict[str, Tuple[Optional[float], Optional[float], Optional[str]]] = {}
+def _olc_prefix(lat: float, lng: float, length: int) -> str:
+    """The first *length* digits of the full code for a point (the part a short code drops)."""
+    lat_val = min(max(lat, -90.0), 90.0 - 1e-9) + 90.0
+    lng_val = (lng + 180.0) % 360.0
+    out = []
+    for size in _OLC_PAIR_DEGREES[: length // 2]:
+        lat_digit = min(int(lat_val // size), 19)
+        lng_digit = min(int(lng_val // size), 19)
+        out.append(_OLC_ALPHABET[lat_digit] + _OLC_ALPHABET[lng_digit])
+        lat_val -= lat_digit * size
+        lng_val -= lng_digit * size
+    return "".join(out)
+
+
+def _recover_plus_code(code: str, ref_lat: float, ref_lng: float) -> Optional[Tuple[float, float]]:
+    """Decode a full or short plus code; a short one resolves to the matching cell nearest the
+    reference point (``recoverNearest`` in the Open Location Code spec)."""
+    code = code.strip().upper()
+    if code.count("+") != 1:
+        return None
+    sep = code.index("+")
+    digits = code.replace("+", "")
+    if sep == _OLC_SEPARATOR_POSITION:
+        center = _olc_center(digits)
+        return (round(center[0], 6), round(center[1], 6)) if center else None
+    padding = _OLC_SEPARATOR_POSITION - sep
+    if padding not in (2, 4, 6):
+        return None
+    center = _olc_center(_olc_prefix(ref_lat, ref_lng, padding) + digits)
+    if center is None:
+        return None
+    lat, lng = center
+    # Filling the prefix from the reference lands in the reference's own cell; the real place may
+    # sit in the neighbouring one when the reference is near a cell edge. Step one cell toward the
+    # reference whenever the candidate is more than half a cell away from it.
+    resolution = 20.0 ** (2 - padding // 2)
+    half = resolution / 2.0
+    if ref_lat + half < lat and lat - resolution >= -90.0:
+        lat -= resolution
+    elif ref_lat - half > lat and lat + resolution <= 90.0:
+        lat += resolution
+    if ref_lng + half < lng:
+        lng -= resolution
+    elif ref_lng - half > lng:
+        lng += resolution
+    lng = (lng + 180.0) % 360.0 - 180.0
+    return round(lat, 6), round(lng, 6)
+
+
+def _plus_code_reference(locality: str) -> Optional[Tuple[float, float]]:
+    """Where a short plus code is read from: the locality written beside it, else the device's
+    latest fix, else the saved Home location."""
+    if locality:
+        lat, lng, _ = geocode_address(locality)
+        if lat is not None and lng is not None:
+            return lat, lng
+    fix = last_device_fix()
+    if fix:
+        return fix
+    home = resolve_saved_location("home")
+    if home:
+        return float(home["latitude"]), float(home["longitude"])
+    return None
+
+
+def _decode_plus_code(code: str, locality: str = "") -> Optional[Tuple[float, float]]:
+    """Decode a plus code found in an address; raises PlusCodeNeedsReference for a short code
+    with nothing to read it against."""
+    code = code.strip().upper()
+    if code.index("+") == _OLC_SEPARATOR_POSITION:
+        return _recover_plus_code(code, 0.0, 0.0)
+    ref = _plus_code_reference(locality)
+    if ref is None:
+        raise PlusCodeNeedsReference(
+            f"'{code}' is a short plus code: it only names a place relative to a nearby town, and "
+            "there is no current device location or saved Home to read it against"
+            + (f" ('{locality}' was not found)" if locality else "")
+            + ". Give the full plus code (8 characters before the '+') or add the locality, "
+            f"e.g. '{code}, Indiranagar, Bengaluru'.")
+    return _recover_plus_code(code, ref[0], ref[1])
+
+
+_GEOCODE_CACHE_MAX = 256
+_GEOCODE_CACHE: "OrderedDict[str, Tuple[float, float, str]]" = OrderedDict()
+_GEOCODE_CACHE_LOCK = threading.Lock()
+
+
+def _geocode_cache_get(key: str) -> Optional[Tuple[float, float, str]]:
+    with _GEOCODE_CACHE_LOCK:
+        hit = _GEOCODE_CACHE.get(key)
+        if hit is not None:
+            _GEOCODE_CACHE.move_to_end(key)
+        return hit
+
+
+def _geocode_cache_put(key: str, value: Tuple[float, float, str]) -> None:
+    with _GEOCODE_CACHE_LOCK:
+        _GEOCODE_CACHE[key] = value
+        _GEOCODE_CACHE.move_to_end(key)
+        while len(_GEOCODE_CACHE) > _GEOCODE_CACHE_MAX:
+            _GEOCODE_CACHE.popitem(last=False)
 
 
 def geocode_address(query: str) -> Tuple[Optional[float], Optional[float], Optional[str]]:
-    """Free geocoder with Google Plus Code resolution and progressive street/area fallback."""
-    import re
+    """Free geocoder with Google Plus Code resolution and progressive street/area fallback.
+
+    Raises PlusCodeNeedsReference when the address is a short plus code with no reference point.
+    """
     if not query or not query.strip():
         return None, None, None
 
-    cache_key = query.strip().lower()
-    if cache_key in _GEOCODE_CACHE:
-        return _GEOCODE_CACHE[cache_key]
-
-    # 1. Check for embedded Plus Codes (e.g. XJV8+WPW)
-    plus_match = re.search(r'\b([2-9CFGHJMPQRVWX]{4,8}\+[2-9CFGHJMPQRVWX]{2,4})\b', query, re.I)
+    # 1. Embedded plus code (e.g. "XJV8+WPW, Indiranagar"). Decoded locally and not cached: a
+    #    short code's answer depends on the reference point, which moves with the device.
+    plus_match = _PLUS_CODE_RE.search(query)
     if plus_match:
-        coords = _decode_plus_code(plus_match.group(1))
+        locality = (query[:plus_match.start()] + query[plus_match.end():]).strip(" ,")
+        coords = _decode_plus_code(plus_match.group(1), locality)
         if coords:
-            res = (coords[0], coords[1], query.strip())
-            _GEOCODE_CACHE[cache_key] = res
-            return res
+            return coords[0], coords[1], query.strip()
+
+    cache_key = query.strip().lower()
+    cached = _geocode_cache_get(cache_key)
+    if cached is not None:
+        return cached
 
     # 2. Progressive fallback candidates (strip building/apartment names that OSM map doesn't index)
     parts = [p.strip() for p in query.split(",") if p.strip()]
-    clean_parts = [p for p in parts if not re.match(r'^[2-9CFGHJMPQRVWX]{4,8}\+[2-9CFGHJMPQRVWX]{2,4}$', p, re.I)]
+    clean_parts = [p for p in parts if not _PLUS_CODE_RE.fullmatch(p)]
 
     candidates = [query.strip()]
     if clean_parts and clean_parts != parts:
@@ -121,17 +223,15 @@ def geocode_address(query: str) -> Tuple[Optional[float], Optional[float], Optio
 
     for attempt in candidates:
         try:
-            url = f"https://nominatim.openstreetmap.org/search?q={urllib.parse.quote(attempt)}&format=json&limit=1"
-            req = urllib.request.Request(url, headers={"User-Agent": "ScoutAgent/1.0"})
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                if data and isinstance(data, list) and len(data) > 0:
-                    item = data[0]
-                    res = (float(item["lat"]), float(item["lon"]), item.get("display_name", "") or attempt)
-                    _GEOCODE_CACHE[cache_key] = res
-                    return res
-        except Exception:
+            data = nominatim_get("search", {"q": attempt, "format": "json", "limit": 1})
+        except Exception as exc:
+            logger.debug("Geocoding %r failed: %s", attempt, exc)
             continue
+        if data and isinstance(data, list):
+            item = data[0]
+            res = (float(item["lat"]), float(item["lon"]), item.get("display_name", "") or attempt)
+            _geocode_cache_put(cache_key, res)
+            return res
 
     return None, None, None
 
@@ -149,7 +249,6 @@ def get_saved_locations() -> Dict[str, Dict[str, Any]]:
 
 def _save_location_record(name: str, latitude: float, longitude: float, address: str = "") -> Dict[str, Any]:
     key = name.strip().lower()
-    locs = get_saved_locations()
     record = {
         "name": name.strip(),
         "latitude": round(float(latitude), 6),
@@ -157,8 +256,10 @@ def _save_location_record(name: str, latitude: float, longitude: float, address:
         "address": address.strip(),
         "updated_at": time.time(),
     }
-    locs[key] = record
-    _locations_path().write_text(json.dumps(locs, indent=2, ensure_ascii=False), encoding="utf-8")
+    with _ACTIVE_SYNC_LOCK:
+        locs = get_saved_locations()
+        locs[key] = record
+        atomic_json_write(_locations_path(), locs, indent=2)
 
     # Also record in user memories/USER.md so the LLM system prompt is naturally aware across turns
     try:
@@ -189,7 +290,7 @@ def resolve_saved_location(target: str) -> Optional[Dict[str, Any]]:
     def _normalize(text: str) -> str:
         return "".join(c for c in unicodedata.normalize("NFD", text.lower()) if unicodedata.category(c) != "Mn")
 
-    # If user passed a phrase like 'work at NetApp hoodi' or 'office at Whitefield',
+    # If user passed a phrase like 'work at Acme Tower' or 'office at Riverside Park',
     # they are naming a specific place, not a saved label like 'work' or 'home'.
     m = re.match(r"^(?:my\s+)?(?:work|office|workplace)\s+(?:at|in|near)\s+(.+)$", target.strip(), re.IGNORECASE)
     if m:
@@ -234,23 +335,47 @@ def resolve_saved_location(target: str) -> Optional[Dict[str, Any]]:
 
 
 def _read_active_sync() -> Optional[Dict[str, Any]]:
+    """The active session, or None when there is none.
+
+    Writes are atomic, so an unreadable file was damaged from outside. That is logged and the last
+    session this process read or wrote is returned instead, so a live commute is not dropped as idle.
+    """
     path = _storage_path()
     if not path.exists():
+        _LAST_GOOD_SYNC.pop(str(path), None)
         return None
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except Exception as exc:
-        logger.warning("Could not read active commute sync: %s", exc)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError(f"expected a JSON object, got {type(data).__name__}")
+    except (OSError, ValueError) as exc:
+        last_good = _LAST_GOOD_SYNC.get(str(path))
+        logger.error("Commute session file %s is unreadable (%s); %s", path, exc,
+                     "using the last good session" if last_good else "no earlier session to fall back to")
+        return copy.deepcopy(last_good) if last_good else None
+    _LAST_GOOD_SYNC[str(path)] = copy.deepcopy(data)
+    if _is_stale(data):
+        logger.info("Commute session %s went %d+ hours without a check; ending it",
+                    data.get("sync_id"), STALE_SESSION_SECONDS // 3600)
+        _write_active_sync(None)
         return None
+    return data
+
+
+def _is_stale(data: Dict[str, Any], now: Optional[float] = None) -> bool:
+    last = max(float(data.get("last_checked_at") or 0), float(data.get("created_at") or 0))
+    return bool(last) and (now if now is not None else time.time()) - last > STALE_SESSION_SECONDS
 
 
 def _write_active_sync(data: Optional[Dict[str, Any]]) -> None:
     path = _storage_path()
-    if data is None:
-        if path.exists():
+    with _ACTIVE_SYNC_LOCK:
+        if data is None:
             path.unlink(missing_ok=True)
-        return
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+            _LAST_GOOD_SYNC.pop(str(path), None)
+            return
+        atomic_json_write(path, data, indent=2)
+        _LAST_GOOD_SYNC[str(path)] = copy.deepcopy(data)
 
 
 def set_saved_location(
@@ -268,7 +393,10 @@ def set_saved_location(
 
     # If coordinates are missing but address is provided, automatically geocode it
     if (lat is None or lng is None) and address:
-        geo_lat, geo_lng, display = geocode_address(address)
+        try:
+            geo_lat, geo_lng, display = geocode_address(address)
+        except PlusCodeNeedsReference as exc:
+            return tool_error(str(exc))
         if geo_lat is not None and geo_lng is not None:
             lat, lng = geo_lat, geo_lng
             if not resolved_addr or len(resolved_addr) < 15:
@@ -340,8 +468,8 @@ def _render_tracking_svg(
             f'<text x="104" y="10" fill="#94a3b8" font-size="7" text-anchor="middle">DISTANCE</text>'
             f'<text x="104" y="20" fill="#34d399" font-size="9" font-weight="bold" text-anchor="middle">{km_str}</text>'
             f'<rect x="140" width="56" height="24" rx="4" fill="#1e293b"/>'
-            f'<text x="168" y="10" fill="#94a3b8" font-size="7" text-anchor="middle">TRAFFIC</text>'
-            f'<text x="168" y="20" fill="#facc15" font-size="9" font-weight="bold" text-anchor="middle">LIVE</text>'
+            f'<text x="168" y="10" fill="#94a3b8" font-size="7" text-anchor="middle">UPDATES</text>'
+            f'<text x="168" y="20" fill="#facc15" font-size="9" font-weight="bold" text-anchor="middle">GPS</text>'
         )
 
     return (
@@ -393,7 +521,7 @@ def _tracking_summary_text(
                 f"{head}\n"
                 f"{loc_line}"
                 f"• **Destination:** {dest_title}\n"
-                f"• **Live Drive Time:** ~{user_eta_min} minutes{km_str} via Apple Maps live traffic\n"
+                f"• **Live Drive Time:** ~{user_eta_min} minutes{km_str} by road route (no live traffic)\n"
                 f"• **Delivery ETA:** ~{eta_min} minutes\n"
                 f"• **Optimal Order Window:** Review in about {wait_min} minutes (when you are {eta_min} minutes away so you arrive together)\n\n"
                 f"Live route ETA refreshes from the phone's background location when Always access is enabled."
@@ -403,7 +531,7 @@ def _tracking_summary_text(
                 f"{head}\n"
                 f"{loc_line}"
                 f"• **Destination:** {dest_title}\n"
-                f"• **Live Drive Time:** ~{user_eta_min} minutes{km_str} via Apple Maps live traffic\n"
+                f"• **Live Drive Time:** ~{user_eta_min} minutes{km_str} by road route (no live traffic)\n"
                 f"• **Delivery ETA:** ~{eta_min} minutes\n"
                 f"• **Optimal Order Window:** Place the order **RIGHT NOW** so both you and your delivery arrive together!"
             )
@@ -429,7 +557,7 @@ def _tracking_summary_text(
             f"{head}\n"
             f"{loc_line}"
             f"• **Destination:** {dest_title}\n"
-            f"• **Live Drive Time:** ~{user_eta_min} minutes{km_str} via Apple Maps live traffic\n"
+            f"• **Live Drive Time:** ~{user_eta_min} minutes{km_str} by road route (no live traffic)\n"
             f"• **Status:** Live commute tracking active. Monitoring your convergence toward {dest_title}."
         )
     return (
@@ -508,7 +636,10 @@ def start_commute_eta_sync(
 
     # 2. Check destination_address via geocoding if still unresolved
     if (destination_lat is None or destination_lng is None) and destination_address:
-        geo_lat, geo_lng, geo_disp = geocode_address(destination_address)
+        try:
+            geo_lat, geo_lng, geo_disp = geocode_address(destination_address)
+        except PlusCodeNeedsReference as exc:
+            return tool_error(str(exc))
         if geo_lat is not None and geo_lng is not None:
             destination_lat, destination_lng = geo_lat, geo_lng
             resolved_name = geo_disp or destination_address
@@ -541,69 +672,51 @@ def start_commute_eta_sync(
     payload = action_payload if isinstance(action_payload, dict) else {}
     sync_id = f"sync_{uuid.uuid4().hex[:12]}"
 
-    live_route_info = None
-    user_eta_min = None
-    if callable(location_callback):
-        try:
-            from tools.device_location_tool import device_location_tool
-            loc_raw = device_location_tool(
-                to_latitude=dest_lat,
-                to_longitude=dest_lng,
-                callback=location_callback,
-            )
-            loc_data = json.loads(loc_raw) if isinstance(loc_raw, str) else loc_raw
-            if isinstance(loc_data, dict) and isinstance(loc_data.get("drive"), dict):
-                live_route_info = {
-                    "origin_address": loc_data.get("address"),
-                    "device": loc_data.get("device"),
-                    **loc_data["drive"],
-                }
-                user_eta_min = loc_data["drive"].get("drive_minutes_estimate")
-        except Exception:
-            pass
+    # The device round trip and the route lookup run outside the state lock: they can take seconds.
+    live_route_info, user_eta_min = _live_route(dest_lat, dest_lng, location_callback)
 
-    if user_eta_min is None:
-        prev_sync = _read_active_sync()
-        if prev_sync and prev_sync.get("last_user_eta_minutes"):
-            user_eta_min = prev_sync["last_user_eta_minutes"]
-            live_route_info = prev_sync.get("live_route")
+    with _ACTIVE_SYNC_LOCK:
+        if user_eta_min is None:
+            prev_sync = _read_active_sync()
+            if prev_sync and prev_sync.get("last_user_eta_minutes"):
+                user_eta_min = prev_sync["last_user_eta_minutes"]
+                live_route_info = prev_sync.get("live_route")
+        has_target_eta = (target_eta_minutes is not None and int(target_eta_minutes) > 0)
+        eta_min = int(target_eta_minutes) if has_target_eta else None
+        dest_title = resolved_name or destination_name or "your destination"
+        km = live_route_info.get("road_km_estimate") if live_route_info else None
+        wait_min = (user_eta_min - eta_min) if (user_eta_min is not None and eta_min is not None) else None
+        origin_address = live_route_info.get("origin_address") if live_route_info else None
+        tracking = _tracking_fields(
+            dest_title,
+            user_eta_min,
+            eta_min,
+            wait_min,
+            km,
+            has_target_eta=has_target_eta,
+            origin_address=origin_address,
+        )
+        order_timing_advice = tracking["tracking_summary"]
 
-    has_target_eta = (target_eta_minutes is not None and int(target_eta_minutes) > 0)
-    eta_min = int(target_eta_minutes) if has_target_eta else None
-    dest_title = resolved_name or destination_name or "your destination"
-    km = live_route_info.get("road_km_estimate") if live_route_info else None
-    wait_min = (user_eta_min - eta_min) if (user_eta_min is not None and eta_min is not None) else None
-    origin_address = live_route_info.get("origin_address") if live_route_info else None
-    tracking = _tracking_fields(
-        dest_title,
-        user_eta_min,
-        eta_min,
-        wait_min,
-        km,
-        has_target_eta=has_target_eta,
-        origin_address=origin_address,
-    )
-    order_timing_advice = tracking["tracking_summary"]
+        from scout_constants import get_scout_home, profile_name_for_home
 
-    from scout_constants import get_scout_home, profile_name_for_home
+        profile = profile_name_for_home(get_scout_home()) or "current"
+        record = {
+            "sync_id": sync_id,
+            "status": "tracking",
+            "profile": profile,
+            "created_at": time.time(),
+            "destination": {"lat": dest_lat, "lng": dest_lng, "name": resolved_name or destination_name or "Destination"},
+            "target_eta_minutes": eta_min,
+            "transport_mode": mode,
+            "action_payload": payload,
+            "last_checked_at": time.time() if user_eta_min is not None else None,
+            "last_user_eta_minutes": user_eta_min,
+            "live_route": live_route_info,
+            **tracking,
+        }
 
-    profile = profile_name_for_home(get_scout_home()) or "current"
-    record = {
-        "sync_id": sync_id,
-        "status": "tracking",
-        "profile": profile,
-        "created_at": time.time(),
-        "destination": {"lat": dest_lat, "lng": dest_lng, "name": resolved_name or destination_name or "Destination"},
-        "target_eta_minutes": eta_min,
-        "transport_mode": mode,
-        "action_payload": payload,
-        "last_checked_at": time.time() if user_eta_min is not None else None,
-        "last_user_eta_minutes": user_eta_min,
-        "live_route": live_route_info,
-        **tracking,
-    }
-
-    _write_active_sync(record)
+        _write_active_sync(record)
 
     merchant = payload.get("merchant_provider") or payload.get("provider") or "Service"
     action = payload.get("action") or "Action"
@@ -621,17 +734,44 @@ def start_commute_eta_sync(
     })
 
 
+def _live_route(
+    dest_lat: float, dest_lng: float, location_callback: Optional[Any]
+) -> Tuple[Optional[Dict[str, Any]], Optional[int]]:
+    """(route info, drive minutes) from the device's current fix to the destination, or (None, None)."""
+    if not callable(location_callback):
+        return None, None
+    try:
+        from tools.device_location_tool import device_location_tool
+        loc_raw = device_location_tool(
+            to_latitude=float(dest_lat),
+            to_longitude=float(dest_lng),
+            callback=location_callback,
+        )
+        loc_data = json.loads(loc_raw) if isinstance(loc_raw, str) else loc_raw
+    except Exception as exc:
+        logger.debug("Live route refresh failed: %s", exc)
+        return None, None
+    if not (isinstance(loc_data, dict) and isinstance(loc_data.get("drive"), dict)):
+        return None, None
+    info = {
+        "origin_address": loc_data.get("address"),
+        "device": loc_data.get("device"),
+        **loc_data["drive"],
+    }
+    return info, loc_data["drive"].get("drive_minutes_estimate")
+
+
 def cancel_commute_eta_sync() -> str:
     """Halt active commute tracking and cancel any pending arrival-timed trigger."""
-    active = _read_active_sync()
-    if not active:
-        return json.dumps({
-            "success": True,
-            "status": "idle",
-            "message": "No active commute ETA-sync session was running.",
-        })
-
-    _write_active_sync(None)
+    with _ACTIVE_SYNC_LOCK:
+        active = _read_active_sync()
+        if not active:
+            return json.dumps({
+                "success": True,
+                "status": "idle",
+                "message": "No active commute ETA-sync session was running.",
+            })
+        _write_active_sync(None)
     sync_id = active.get("sync_id", "unknown")
     return json.dumps({
         "success": True,
@@ -643,83 +783,73 @@ def cancel_commute_eta_sync() -> str:
 
 def get_commute_eta_sync_status(location_callback: Optional[Any] = None) -> str:
     """Query the live status of the active commute ETA sync session and recalculate live route ETA."""
-    active = _read_active_sync()
-    if not active:
+    snapshot = _read_active_sync()
+    if not snapshot:
         return json.dumps({"active": False, "status": "idle", "message": "No commute sync is currently active."})
 
-    dest = active.get("destination") or {}
+    dest = snapshot.get("destination") or {}
     dest_lat = dest.get("lat")
     dest_lng = dest.get("lng")
-    dest_name = dest.get("name") or "Destination"
-    raw_target = active.get("target_eta_minutes")
-    has_target_eta = (raw_target is not None and int(raw_target) > 0)
-    eta_min = int(raw_target) if has_target_eta else None
+    live_route_info, user_eta_min = (None, None)
+    if dest_lat is not None and dest_lng is not None:
+        # Outside the lock: the device round trip and route lookup can take seconds.
+        live_route_info, user_eta_min = _live_route(dest_lat, dest_lng, location_callback)
 
-    # Refresh live GPS & Apple Maps route ETA if device location callback is available
-    live_location_refreshed = False
-    if callable(location_callback) and dest_lat is not None and dest_lng is not None:
-        try:
-            from tools.device_location_tool import device_location_tool
-            loc_raw = device_location_tool(
-                to_latitude=float(dest_lat),
-                to_longitude=float(dest_lng),
-                callback=location_callback,
-            )
-            loc_data = json.loads(loc_raw) if isinstance(loc_raw, str) else loc_raw
-            if isinstance(loc_data, dict) and isinstance(loc_data.get("drive"), dict):
-                live_route_info = {
-                    "origin_address": loc_data.get("address"),
-                    "device": loc_data.get("device"),
-                    **loc_data["drive"],
-                }
-                user_eta_min = loc_data["drive"].get("drive_minutes_estimate")
-                live_location_refreshed = True
-                active["last_checked_at"] = time.time()
-                active["last_user_eta_minutes"] = user_eta_min
-                active["live_route"] = live_route_info
-                if user_eta_min is not None:
-                    km = live_route_info.get("road_km_estimate") if live_route_info else None
-                    wait_min = (user_eta_min - eta_min) if has_target_eta and eta_min is not None else None
-                    origin = live_route_info.get("origin_address") if live_route_info else None
-                    active.update(
-                        _tracking_fields(
-                            dest_name,
-                            user_eta_min,
-                            eta_min,
-                            wait_min,
-                            km,
-                            live_update=True,
-                            has_target_eta=has_target_eta and eta_min is not None,
-                            origin_address=origin,
-                        )
+    with _ACTIVE_SYNC_LOCK:
+        active = _read_active_sync()
+        if not active or active.get("sync_id") != snapshot.get("sync_id"):
+            return json.dumps({"active": False, "status": "idle",
+                               "message": "The commute sync ended while its status was refreshed."})
+        dest_name = (active.get("destination") or {}).get("name") or "Destination"
+        raw_target = active.get("target_eta_minutes")
+        has_target_eta = (raw_target is not None and int(raw_target) > 0)
+        eta_min = int(raw_target) if has_target_eta else None
+
+        live_location_refreshed = live_route_info is not None
+        if live_location_refreshed:
+            active["last_checked_at"] = time.time()
+            active["last_user_eta_minutes"] = user_eta_min
+            active["live_route"] = live_route_info
+            if user_eta_min is not None:
+                km = live_route_info.get("road_km_estimate")
+                wait_min = (user_eta_min - eta_min) if has_target_eta and eta_min is not None else None
+                active.update(
+                    _tracking_fields(
+                        dest_name,
+                        user_eta_min,
+                        eta_min,
+                        wait_min,
+                        km,
+                        live_update=True,
+                        has_target_eta=has_target_eta and eta_min is not None,
+                        origin_address=live_route_info.get("origin_address"),
                     )
-                _write_active_sync(active)
-        except Exception:
-            pass
+                )
+            _write_active_sync(active)
 
-    _normalize_legacy_tracking(active)
+        _normalize_legacy_tracking(active)
 
-    if not active.get("tracking_card_markdown"):
-        last_eta = active.get("last_user_eta_minutes")
-        target_eta = active.get("target_eta_minutes")
-        has_t = (target_eta is not None and int(target_eta) > 0)
-        t_min = int(target_eta) if has_t else None
-        wait_m = (last_eta - t_min) if last_eta is not None and t_min is not None else None
-        live_rt = active.get("live_route") or {}
-        km_val = live_rt.get("road_km_estimate")
-        active.update(
-            _tracking_fields(
-                dest_name,
-                last_eta,
-                t_min,
-                wait_m,
-                km_val,
-                live_update=True,
-                has_target_eta=has_t and last_eta is not None and t_min is not None,
-                origin_address=live_rt.get("origin_address"),
+        if not active.get("tracking_card_markdown"):
+            last_eta = active.get("last_user_eta_minutes")
+            target_eta = active.get("target_eta_minutes")
+            has_t = (target_eta is not None and int(target_eta) > 0)
+            t_min = int(target_eta) if has_t else None
+            wait_m = (last_eta - t_min) if last_eta is not None and t_min is not None else None
+            live_rt = active.get("live_route") or {}
+            km_val = live_rt.get("road_km_estimate")
+            active.update(
+                _tracking_fields(
+                    dest_name,
+                    last_eta,
+                    t_min,
+                    wait_m,
+                    km_val,
+                    live_update=True,
+                    has_target_eta=has_t and last_eta is not None and t_min is not None,
+                    origin_address=live_rt.get("origin_address"),
+                )
             )
-        )
-        _write_active_sync(active)
+            _write_active_sync(active)
 
     elapsed_min = round((time.time() - float(active.get("created_at") or time.time())) / 60.0, 1)
     live_rt = active.get("live_route") or {}
@@ -740,33 +870,31 @@ def set_commute_arrival_reminder(
     reminder_text: str,
 ) -> str:
     """Queue a reminder to fire when live route ETA reaches its arrival threshold."""
-
-    active = _read_active_sync()
-    if not active or active.get("status") != "tracking":
-        return json.dumps({
-            "success": False,
-            "error": "No active commute tracking session found. Start commute tracking first.",
-        })
-
     lead_min = int(minutes_before)
     if lead_min < 1:
         return json.dumps({"success": False, "error": "minutes_before must be at least 1."})
     text = str(reminder_text or "").strip()
     if not text:
         return json.dumps({"success": False, "error": "reminder_text is required."})
-
-    pending = active.setdefault("arrival_reminders", [])
     from tools.cronjob_job_args import _origin_from_env
 
-    reminder = {
-        "id": uuid.uuid4().hex,
-        "minutes_before": lead_min,
-        "reminder_text": text,
-        "created_at": time.time(),
-        "origin": _origin_from_env("in 1m"),
-    }
-    pending.append(reminder)
-    _write_active_sync(active)
+    with _ACTIVE_SYNC_LOCK:
+        active = _read_active_sync()
+        if not active or active.get("status") != "tracking":
+            return json.dumps({
+                "success": False,
+                "error": "No active commute tracking session found. Start commute tracking first.",
+            })
+        pending = active.setdefault("arrival_reminders", [])
+        pending.append({
+            "id": uuid.uuid4().hex,
+            "minutes_before": lead_min,
+            "reminder_text": text,
+            "created_at": time.time(),
+            "origin": _origin_from_env("in 1m"),
+        })
+        _write_active_sync(active)
+
     destination = (active.get("destination") or {}).get("name") or "your destination"
     last_eta = active.get("last_user_eta_minutes")
     return json.dumps({
@@ -790,7 +918,7 @@ def update_commute_from_background_location(
     longitude: float,
 ) -> Dict[str, Any]:
     """Refresh route ETA and fire queued reminders whose live ETA threshold was crossed."""
-    with _BACKGROUND_LOCATION_LOCK:
+    with _ACTIVE_SYNC_LOCK:
         active = _read_active_sync()
         if not active or active.get("status") != "tracking" or active.get("sync_id") != sync_id:
             raise ValueError("This commute tracking session is no longer active.")
@@ -884,7 +1012,7 @@ START_COMMUTE_ETA_SYNC_SCHEMA = {
         "so that the delivery arrives right when the user reaches their destination. "
         "Synchronizes user travel ETA toward destination (e.g. 'Condenat Work', 'Home', or any address) with the dynamic service/delivery ETA "
         "in target_eta_minutes (for Zepto, first check mcp__zepto__get_location_serviceability for the destination coordinates and get the live ETA, "
-        "AND call device_location(to_place_name=...) to get the user's live Apple Maps driving ETA)."
+        "AND call device_location(to_place_name=...) to get the user's road-route driving ETA)."
     ),
     "parameters": {
         "type": "object",
@@ -954,6 +1082,7 @@ registry.register(
         longitude=args.get("longitude"),
     ),
     emoji="📍",
+    risk=ToolRisk(effects="persistent", action="change a saved place"),
 )
 
 registry.register(
@@ -1000,7 +1129,7 @@ SET_COMMUTE_ARRIVAL_REMINDER_SCHEMA = {
     "name": "set_commute_arrival_reminder",
     "description": (
         "Schedule a reminder that fires X minutes before arriving at the commute destination "
-        "(e.g. '5 mins before reaching NetApp, remind me to eat pasta'). "
+        "(e.g. '5 mins before reaching Acme Tower, remind me to eat pasta'). "
         "Queues a location-triggered reminder that fires when the phone's refreshed live route ETA "
         "reaches minutes_before. Requires active commute tracking and background location permission."
     ),
@@ -1029,4 +1158,5 @@ registry.register(
         reminder_text=args.get("reminder_text", ""),
     ),
     emoji="⏰",
+    risk=ToolRisk(effects="persistent", action="set an arrival reminder"),
 )

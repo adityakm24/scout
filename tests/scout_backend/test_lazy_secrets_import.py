@@ -74,12 +74,12 @@ sys.exit(0)
             f"stderr: {result.stderr}"
         )
 
-    def test_update_check_no_cryptography(self) -> None:
+    def test_update_check_no_cryptography(self, tmp_path) -> None:
         """Running scout update --check should NOT load cryptography._rust."""
-        # Write a small script in the repo root so scout_backend is importable,
-        # and use a filename that doesn't trigger the live-system guard.
+        # A script FILE keeps "update" out of argv (the live-system guard), and it lives in tmp_path
+        # with the checkout on PYTHONPATH: a file at the repo root is junk the root guard rejects.
         repo_root = Path(__file__).parent.parent.parent
-        script = repo_root / "_test_lazy_secrets_check.py"
+        script = tmp_path / "lazy_secrets_check.py"
         script.write_text(
             """
 import sys
@@ -95,18 +95,15 @@ print('PASS: update check path is clean of cryptography')
 sys.exit(0)
 """
         )
-        try:
-            result = subprocess.run(
-                [sys.executable, script.name],
-                capture_output=True,
-                text=True,
-                cwd=str(repo_root),
-                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
-            )
-            assert result.returncode == 0, (
-                f"cryptography._rust loaded during update check:\n"
-                f"stdout: {result.stdout}\n"
-                f"stderr: {result.stderr}"
-            )
-        finally:
-            script.unlink()  # Clean up
+        result = subprocess.run(
+            [sys.executable, str(script)],
+            capture_output=True,
+            text=True,
+            cwd=str(repo_root),
+            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": str(repo_root)},
+        )
+        assert result.returncode == 0, (
+            f"cryptography._rust loaded during update check:\n"
+            f"stdout: {result.stdout}\n"
+            f"stderr: {result.stderr}"
+        )

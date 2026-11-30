@@ -64,6 +64,50 @@ def parse_retry_after_seconds(value_or_headers: Any) -> Optional[float]:
     return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
 
 
+# Ceiling on any provider-declared cooldown, shared by every model-API retry path (the main retry
+# loop and the post-exhaustion recovery ladder) so they cannot drift apart again. 600s: Anthropic
+# Tier 1 input-token buckets reset in ~171s, so a 120s cap retried inside the window and re-tripped
+# the limit (#26293); 10 minutes covers realistic reset windows while still refusing pathological
+# values (``Retry-After: 86400``). Every wait is interruptible and announced, so a long honoured
+# cooldown never strands the user silently. config.yaml: ``network.max_retry_after_seconds``.
+DEFAULT_MAX_RETRY_AFTER_SECONDS = 600.0
+
+
+def normalize_max_retry_after_seconds(raw: Any) -> float:
+    """The configured cap as a positive float; anything unusable falls back to the default."""
+    if isinstance(raw, bool):
+        return DEFAULT_MAX_RETRY_AFTER_SECONDS
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_MAX_RETRY_AFTER_SECONDS
+    return value if value > 0 else DEFAULT_MAX_RETRY_AFTER_SECONDS
+
+
+def max_retry_after_seconds(agent: Any = None) -> float:
+    """The Retry-After ceiling this agent was built with (``agent_init`` reads the config once)."""
+    value = getattr(agent, "_max_retry_after_seconds", None)
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+        return float(value)
+    return DEFAULT_MAX_RETRY_AFTER_SECONDS
+
+
+def provider_retry_after_seconds(api_error: Any, agent: Any = None) -> Optional[float]:
+    """Provider-declared cooldown for a failed model call: the ``Retry-After`` header, else a
+    ``retry_after`` body field (top-level or nested under ``error``), capped at
+    :func:`max_retry_after_seconds`. A zero/expired value (``retry-after: 0``, a past HTTP-date)
+    carries no usable wait and returns None so callers never hot-loop the provider."""
+    value = parse_retry_after_seconds(getattr(getattr(api_error, "response", None), "headers", None))
+    if value is None:
+        body = getattr(api_error, "body", None)
+        if isinstance(body, dict):
+            nested = body.get("error")
+            value = parse_retry_after_seconds((nested if isinstance(nested, dict) else body).get("retry_after"))
+    if value is None or value <= 0:
+        return None
+    return min(value, max_retry_after_seconds(agent))
+
+
 # Free-text "reset" grammars providers put in error bodies, tried in order. One table so the
 # conversation loop's error context and the credential pool's cooldown agree on the same wait.
 _QUOTA_RESET_DELAY_RE = re.compile(r"quotaResetDelay[:\s\"]+(\d+(?:\.\d+)?)(ms|s)", re.IGNORECASE)

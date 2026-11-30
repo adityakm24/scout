@@ -23,7 +23,7 @@ def _restore_stdout():
 
 
 @pytest.fixture()
-def server():
+def server(tmp_path):
     # The sys.modules mocks only need to cover the *initial* import — once
     # tui_gateway.server is cached, they are inert. Keeping them active for
     # the whole test poisons any module first imported inside a test body:
@@ -40,7 +40,8 @@ def server():
     import tui_gateway.server_requests  # noqa: F401
     import tui_gateway.transport  # noqa: F401
     with patch.dict("sys.modules", {
-        "scout_constants": MagicMock(get_scout_home=MagicMock(return_value="/tmp/scout_test")),
+        "scout_constants": MagicMock(get_scout_home=MagicMock(return_value="/tmp/scout_test"),
+                                     get_process_scout_home=MagicMock(return_value=tmp_path)),
         "scout_backend.env_loader": MagicMock(),
         "scout_backend.banner": MagicMock(),
         "scout_state": MagicMock(),

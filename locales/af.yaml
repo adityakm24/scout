@@ -2613,7 +2613,7 @@ tips:
   t072: "Stel display.compact: true om witruimte in die uitvoer te verminder vir digter inligting."
   t073: "Stel display.busy_input_mode: queue om boodskappe in die tou te plaas in plaas van die agent te onderbreek, of steer om hulle middel in 'n lopie via /steer in te voeg."
   t074: "Stel display.resume_display: minimal om die volledige gespreksoorsig by sessie-hervatting oor te slaan."
-  t075: "Stel compression.threshold: 0.50 om te beheer wanneer outo-kompressie afgaan (verstek: 50% van die konteks)."
+  t075: "Stel compression.threshold: 0.50 om te beheer wanneer outo-kompressie afgaan (verstek: 50% van die konteks; 75% op vensters onder 512K)."
   t076: "Stel agent.max_turns: 1000 om die agent meer gereedskapsoproep-stappe per beurt te laat neem."
   t077: "Stel file_read_max_chars: 200000 om die maksimum inhoud per read_file-oproep te verhoog."
   t078: "Stel approvals.mode: smart om 'n LLM veilige opdragte outomaties te laat goedkeur en gevaarlike outomaties te laat weier."

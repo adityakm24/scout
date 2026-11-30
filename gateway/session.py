@@ -628,12 +628,15 @@ class SessionStore(
         )
         # The routing index needs exactly one home for its lifetime: the gateway's own, captured
         # before any profile scope exists (see ``_routing_db``).
-        try:
-            from scout_constants import get_scout_home
+        from scout_constants import get_scout_home
+        from utils import home_path
 
-            self._routing_home: Optional[Path] = Path(get_scout_home())
+        try:
+            routing_home = get_scout_home()
         except Exception:
-            self._routing_home = None
+            routing_home = None
+        # A non-path home (an unconfigured mock) raises instead of becoming a relative directory.
+        self._routing_home: Optional[Path] = None if routing_home is None else home_path(routing_home)
         self._open_session_db_for_active_scope()
 
     def _lazy(self, name: str, factory):

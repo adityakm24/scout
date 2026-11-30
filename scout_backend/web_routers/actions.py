@@ -258,6 +258,12 @@ async def update_scout():
         record_refusal_receipt(refusal)
         return response
 
+    from scout_backend.update_contract import developer_checkout_refusal
+
+    if dev_refusal := developer_checkout_refusal(_server_path("PROJECT_ROOT")):
+        # The button has no --force: a developer checkout is updated with git or the CLI.
+        return _update_refused("developer_checkout", dev_refusal.message, dev_refusal.update_command)
+
     if ahead := _local_commits_ahead(_server_path("PROJECT_ROOT")):
         return _update_refused("local_commits", _local_commits_message(ahead), "")
 
@@ -322,9 +328,15 @@ async def check_scout_update(force: bool = False, profile: Optional[str] = None)
         payload["message"] = non_applyable()
         return payload
 
-    if install_method == "git" and (ahead := _local_commits_ahead(_server_path("PROJECT_ROOT"))):
-        payload.update(can_apply=False, message=_local_commits_message(ahead))
-        return payload
+    if install_method == "git":
+        from scout_backend.update_contract import developer_checkout_refusal
+
+        if dev_refusal := developer_checkout_refusal(_server_path("PROJECT_ROOT")):
+            payload.update(can_apply=False, message=dev_refusal.message)
+            return payload
+        if ahead := _local_commits_ahead(_server_path("PROJECT_ROOT")):
+            payload.update(can_apply=False, message=_local_commits_message(ahead))
+            return payload
 
     # source_check.check_for_updates() handles git / nix-revision paths through the GitHub API and
     # caches the result for 24h. ``force`` busts the cache so "Check now" reflects reality.

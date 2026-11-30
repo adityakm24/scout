@@ -79,11 +79,15 @@ Manual `/compress` on every surface (CLI, gateway, TUI, ACP) runs through
 `agent/conversation_compression_manual.py::compress_now` (one parser for `here [N]` / focus /
 `--preview` / `--aggressive`; surfaces only parse their own argv, install `after_messages` and render).
 
-Two layers: gateway session hygiene (85% threshold) and the agent `ContextCompressor` (50%,
-configurable; per-model overrides; failure cooldown after provider-proven overflow). The algorithm
+Two layers: gateway session hygiene (85% threshold) and the agent `ContextCompressor`
+(`compression.threshold`, default 0.50, plus per-model `model_thresholds`; windows under 512K are
+floored raise-only at 0.75 by `context_compressor.py::_effective_threshold_percent`, so the default
+trigger is 75% there and 50% only on 512K+ windows; failure cooldown after provider-proven overflow). The algorithm
 prunes old tool results first (no LLM call), then picks boundaries, then generates a structured
 summary with the `auxiliary` compression model. In-place compaction keeps a single stable session
-id; native Responses/Codex compaction paths are provider-specific. A stalled summary stream retries
+id; native Responses/Codex compaction paths are provider-specific (`native_compaction.py`), and Claude on
+the native Anthropic route gets server-side tool-result clearing + compaction
+(`anthropic_context_management.py`, `compression.native_anthropic`) below the local trigger. A stalled summary stream retries
 once on `auxiliary.compression.fallback_chain`, and a repeated stall (a stall-class failure already on
 the cooldown ladder) ends with the deterministic fallback summary through the same pipeline — never a
 prune committed outside the lease/fence. Compression is the sanctioned
@@ -95,7 +99,9 @@ cache break — keep it the only one.
   `agent/model_metadata.py` holds context lengths and capabilities.
 - **Auxiliary (side-LLM) work** — curator, vision, embedding, title generation, session_search,
   compression — resolves through `agent/auxiliary_client.py::_resolve_auto_route`; each task can pin
-  its own `provider/model/base_url/reasoning_effort` under `auxiliary:` in config.yaml.
+  its own `provider/model/base_url/reasoning_effort` under `auxiliary:` in config.yaml. Unpinned
+  tasks on a Claude main route use Claude Haiku on the same credentials — the one decision point is
+  `agent/auxiliary_client_cheap_default.py` (aux auto route, background-review fork, curator).
   Every physical attempt funnels through `_relay_sync_completion` / `_relay_async_completion` /
   `_relay_sync_stream`, where `agent/auxiliary_hooks.py` emits `pre_auxiliary_call` /
   `post_auxiliary_call` (observer-only, fail-open, `aux_task` set); the main-loop
@@ -123,6 +129,24 @@ plugins; `agent/context_engine.py` drives context-engine plugins; `agent/image_g
 image-gen plugins (all in `plugins/AGENTS.md`). `agent/curator.py` + `curator_backup.py` implement
 the skill curator (`skills/AGENTS.md`). Cron sessions pass `skip_memory=True` by default — memory
 providers intentionally do not run during cron.
+
+**Built-in memory is layered** (all under `<home>/memories`, one `memory` tool, no extra core tools):
+`MEMORY.md` is a small always-loaded INDEX (`[note:<slug>] Title` pointers + a few every-session facts,
+still owned by `MemoryStore`, frozen per session); topic notes `notes/<slug>.md` (`agent/memory_notes.py`,
+which also migrates a flat MEMORY.md once, with a `.pre-index.bak`); per-session working files
+`work/<session>/` for long tasks (`skills/productivity/working-memory`); a temporal graph `graph.db`
+(`agent/memory_graph.py`: entities, typed relations with `valid_from`/`invalidated_at`, never
+hard-deleted except by forget, which purges text and leaves a HASHED tombstone); hybrid recall
+(`agent/memory_recall.py`, BM25 over notes + graph neighbourhood) returned as a tool result, never
+injected into the prompt. Actions live in `tools/memory_tool_layers.py`. Provenance
+(`agent/memory_provenance.py`) is decided by code: a write in a turn that read web/email/connector
+content is `untrusted` whatever the model claims; untrusted content never enters MEMORY.md/USER.md
+without the user's approval (staged in `/memory pending`) and is recalled fenced as
+`<untrusted-memory>`. **Pondering** (`agent/ponder.py` pass, `agent/ponder_schedule.py` gate) is the
+idle-time consolidation, run from the cron tick per profile: `memory.ponder.{enabled, idle_minutes,
+max_passes_per_day, max_input_tokens}`, aux task `memory_ponder`; it binds home + secret scope itself,
+never runs while a turn lease is live, respects tombstones and untrusted tags, snapshots memories to
+`.ponder_backups/`, and logs to `ponder.log.md`.
 
 - End-of-session memory extraction and provider `on_session_end` run wherever the session ends —
   turn, eviction, shutdown, `tui_gateway` teardown — and the CALLER binds the owning profile's scope

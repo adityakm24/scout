@@ -31,12 +31,13 @@ def _restore_stdout():
 
 
 @pytest.fixture()
-def server():
+def server(tmp_path):
     # Mocks are scoped to the initial import only — keeping them active for
     # the whole test would poison modules first imported inside test bodies
     # (see tests/tui_gateway/test_protocol.py for the full rationale).
     with patch.dict("sys.modules", {
-        "scout_constants": MagicMock(get_scout_home=MagicMock(return_value="/tmp/scout_test")),
+        "scout_constants": MagicMock(get_scout_home=MagicMock(return_value="/tmp/scout_test"),
+                                     get_process_scout_home=MagicMock(return_value=tmp_path)),
         "scout_backend.env_loader": MagicMock(),
         "scout_backend.banner": MagicMock(),
         "scout_state": MagicMock(),

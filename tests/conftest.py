@@ -421,6 +421,33 @@ def _hermetic_environment(tmp_path, monkeypatch):
     monkeypatch.delenv("GMI_BASE_URL", raising=False)
 
 
+# Tool caches pytest and the runner own; everything else a test leaves at the checkout root is junk.
+_REPO_ROOT_TOOL_ENTRIES = frozenset({
+    ".pytest_cache", "__pycache__", ".hypothesis", ".coverage", ".mypy_cache", ".ruff_cache",
+    "test_durations.json",
+})
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _repo_root_stays_clean():
+    """Fail the session when its tests leave new entries at the checkout root.
+
+    Relative paths resolve against the root (the runner's cwd), so a home built from an unconfigured
+    mock (``Path(MagicMock())`` is ``MagicMock/mock.<attr>/<id>``) silently grew hundreds of state.db
+    directories there; this turns the next such leak into a failure naming the entry.
+    """
+    before = set(os.listdir(PROJECT_ROOT))
+    yield
+    leaked = sorted(
+        name for name in set(os.listdir(PROJECT_ROOT)) - before
+        if name not in _REPO_ROOT_TOOL_ENTRIES and not name.startswith(".coverage."))
+    if leaked:
+        pytest.fail(
+            f"tests left new entries at the repo root {PROJECT_ROOT}: {leaked}. "
+            "Write to tmp_path, and give mocked homes (get_scout_home / get_process_scout_home) a "
+            "real path.", pytrace=False)
+
+
 # Backward-compat alias — old tests reference this fixture name. Keep it
 # as a no-op wrapper so imports don't break.
 @pytest.fixture(autouse=True)

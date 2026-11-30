@@ -11,17 +11,17 @@ choice.
 
 All resolved through `tools.delegate_tool._get_max_concurrent_children()`,
 which reads `delegation.max_concurrent_children` from `config.yaml`
-(env fallback `DELEGATION_MAX_CONCURRENT_CHILDREN`, default 3). Floor of 1.
+(env fallback `DELEGATION_MAX_CONCURRENT_CHILDREN`, default 10). Floor of 1.
 **No hard ceiling.**
 
-1. **Per-call hard reject** — `tools/delegate_tool.py` (~line 1953).
+1. **Per-call hard reject** — `tools/delegate_tool_tasks.py::_normalize_task_list`.
    If `len(tasks) > max_children`, the call returns a `tool_error` with the
    exact message: `"Too many tasks: {N} provided, but
    max_concurrent_children is {M}. ..."` The model sees this as a failed
    tool call and usually retries with fewer tasks.
 
 2. **Per-turn truncator** — `run_agent.py::AIAgent._cap_delegate_task_calls`
-   (~line 5708). If the model emits *multiple separate* `delegate_task`
+   (called from `agent/turn_tool_round.py`). If the model emits *multiple separate* `delegate_task`
    tool_calls in a single assistant turn, the count of those calls is
    truncated to `max_children`. Logs as
    `Truncated N excess delegate_task call(s) to enforce
@@ -91,7 +91,7 @@ models trim less aggressively in practice.
 - **`subagent_auto_approve: false` does not cap concurrency.** It only
   controls whether children inherit yolo / approval bypass. Don't mistake
   it for a throttle.
-- **The cost-warning log fires on every call** when the value is > 10.
+- **The cost-warning log fires once per process** when the value is > 10.
   Don't take its presence as evidence that anything was capped — only
   the `Truncated...` and `Too many tasks` lines indicate actual capping.
 - **Don't suggest reverting `max_concurrent_children` to fix this.** The

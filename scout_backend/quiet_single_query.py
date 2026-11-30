@@ -48,6 +48,19 @@ def exit_single_query(code: int) -> None:
 # never writes over its host's report — the record also carries the writer's pid.
 TURN_REPORT_FILE_ENV = "SCOUT_QUIET_TURN_REPORT_FILE"
 
+# A Bot Mode dispatcher (``tools.bot_mode_dm``) types the delivered input row of the quiet turn:
+# ``hidden`` keeps it model-facing so the Bot's reply is the one visible message. Same popped,
+# dispatcher-only contract; only display kinds the live-owner mailbox accepts are honoured.
+TURN_DISPLAY_KIND_ENV = "SCOUT_QUIET_TURN_DISPLAY_KIND"
+
+
+def take_turn_display_kind(environ: MutableMapping[str, str] = os.environ) -> str | None:
+    """Read and remove the dispatcher's input-row display kind; None when unset or unsupported."""
+    from tools.bot_live_delivery import DISPLAY_KINDS
+
+    kind = environ.pop(TURN_DISPLAY_KIND_ENV, None)
+    return kind if kind in DISPLAY_KINDS else None
+
 
 def take_turn_report_path(environ: MutableMapping[str, str] = os.environ) -> str | None:
     """Read and remove the spawner's turn-report path so subprocesses started during the turn do not inherit it."""

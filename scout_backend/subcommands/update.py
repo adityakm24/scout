@@ -67,7 +67,10 @@ def build_update_parser(subparsers, *, cmd_update: Callable) -> None:
             "Still refuses to touch a dirty tree.")
     update_parser.add_argument(
         "--force", action="store_true", default=False,
-        help="Windows: proceed with the update even when another scout.exe is detected. The concurrent process will likely cause WinError 32 warnings. Does NOT bypass the venv-process guard (see --force-venv).",
+        help="Update a developer checkout (a git clone no installer created, so it has no "
+             ".scout-bootstrap-complete receipt): the updater may switch its branch, stash its edits "
+             "and reset a diverged branch to origin. Windows: also proceed when another scout.exe is "
+             "detected (likely WinError 32 warnings). Does NOT bypass the venv-process guard (see --force-venv).",
     )
     update_parser.add_argument(
         "--force-venv", action="store_true", default=False,

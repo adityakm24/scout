@@ -166,6 +166,25 @@ class TestStripBlockedTools(unittest.TestCase):
             (DELEGATE_BLOCKED_TOOLS - {"delegate_task"}).isdisjoint(names)
         )
 
+    def test_no_blocked_tool_survives_child_assembly_from_any_toolset(self):
+        """Blocked tools are denied by NAME: whatever toolset carries them (``cronjob`` also holds the
+        commute tools, ``scout-cli`` holds everything), a child's final selection never has one."""
+        import model_tools
+        from toolsets import TOOLSETS
+        from tools.delegate_tool_toolsets import _resolve_child_toolsets
+
+        for role in ("leaf", "orchestrator"):
+            blocked = DELEGATE_BLOCKED_TOOLS - ({"delegate_task"} if role == "orchestrator" else set())
+            for name in TOOLSETS:
+                parent = _make_mock_parent()
+                parent.enabled_toolsets = [name]
+                parent.disabled_toolsets = []
+                for requested in (None, [name]):
+                    enabled, disabled = _resolve_child_toolsets(parent, requested, role)
+                    selected = model_tools._select_tool_names(enabled, disabled, quiet_mode=True)
+                    with self.subTest(role=role, parent=name, requested=requested):
+                        self.assertFalse(blocked & selected)
+
 
 class TestDelegateTask(unittest.TestCase):
     def test_no_parent_agent(self):

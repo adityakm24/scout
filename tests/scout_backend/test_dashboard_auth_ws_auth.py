@@ -198,6 +198,7 @@ def _fake_ws(
         headers={"sec-websocket-protocol": ", ".join(protocols)} if protocols else {},
         client=SimpleNamespace(host=client_host),
         url=SimpleNamespace(path=path),
+        scope={"server": ("127.0.0.1", 9119)},
     )
 
 

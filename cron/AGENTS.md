@@ -86,7 +86,12 @@ Hardening invariants — each guards a real failure; don't weaken without answer
   briefs are labelled user turns appended at a turn boundary, preserving role alternation.
 - The cron ticker runs in the desktop-spawned backend when `SCOUT_DESKTOP=1` — that env var means
   "spawned by the app", not "a GUI is watching" (root: capability is a property of the session).
-- Background `delegate_task` is process-local; work that must survive restarts is a cron job or a
+- Every admitted tick also calls `agent.ponder_schedule.maybe_start_ponder()` for the tick's
+  profile (memory consolidation while the bot is idle; `agent/AGENTS.md` § Memory). It is cheap and
+  rate-limited inside; the pass runs on its own scope-binding thread, never on the ticker thread.
+- A background `delegate_task` child is never resumed after a restart (its outcome is: the durable
+  `async_delegations` ledger reports it to the owning session as `unknown`, `tools/AGENTS.md`
+  § Delegation); work that must keep running across restarts is a cron job or a
   `terminal(background=True, notify_on_complete=True)` process.
 
 ## Kanban (multi-agent work queue)

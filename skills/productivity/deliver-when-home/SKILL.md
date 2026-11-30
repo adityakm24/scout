@@ -28,7 +28,7 @@ Not for "order now": build the cart and place it with `mcp__zepto__create_order`
 ## Strict Negative Constraints
 
 - NEVER suggest, pitch, or ask the user to order, buy, deliver, or sync groceries/food/orders unless the user EXPLICITLY requested food, groceries, snacks, shopping, or ordering in their prompt!
-- When the user only asks for their ETA, drive time, commute duration, or directions (e.g. "What is my ET to work at NetApp hoodi"), answer ONLY with the drive time, distance, and live traffic. NEVER offer or ask "Would you like to sync an order to arrive when you reach...".
+- When the user only asks for their ETA, drive time, commute duration, or directions (e.g. "What is my ET to work at Acme Tower"), answer ONLY with the drive time, distance, and live traffic. NEVER offer or ask "Would you like to sync an order to arrive when you reach...".
 
 ## Prerequisites
 

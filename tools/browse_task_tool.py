@@ -12,6 +12,7 @@ import re
 from typing import Any, Dict
 
 from tools.registry import registry
+from tools.tool_risk import untrusted
 
 BROWSE_TASK_SCHEMA = {
     "name": "browse_task",
@@ -31,7 +32,12 @@ BROWSE_TASK_SCHEMA = {
         "type": "object",
         "properties": {
             "goal": {"type": "string", "description": "What to do or find, in at most 600 characters. No personal details."},
-            "start_url": {"type": "string", "description": "https URL to start from (e.g. https://www.amazon.com)."},
+            "start_url": {"type": "string", "description": (
+                "https URL to start from: the person's local version of the site (https://www.amazon.in for "
+                "someone in India, https://www.amazon.co.uk in the UK).")},
+            "country": {"type": "string", "description": (
+                "The person's country as a two-letter ISO code (IN, US, GB...), from what you know about them "
+                "(memory, timezone). The Browser Agent then uses that country's sites, currency and units.")},
             "allowed_domains": {
                 "type": "array", "items": {"type": "string"}, "maxItems": 10,
                 "description": ("Optional: keep the Browser Agent on these domains (subdomains included). Leave it "
@@ -119,4 +125,7 @@ registry.register(
     schema=BROWSE_TASK_SCHEMA,
     handler=_registry_handler,
     emoji="🌐",
+    # The Browser Agent's own steps (clicks, typing, sends) carry their cards; the task itself asks
+    # only on a tainted turn whose destination the user never named (tools/tool_risk.py).
+    risk=untrusted("browser", effects="external", action="open a website", destinations=("start_url", "allowed_domains")),
 )

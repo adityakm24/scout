@@ -664,7 +664,7 @@ DEFAULT_CONFIG = {
         "abort_on_summary_failure": False,
         # (Historical key name.) When True, gpt-5.4/5.5/5.6 and gpt-6 Astra (any slug containing
         # "astra" without "900k") on the ChatGPT Codex OAuth route raise their compaction trigger to
-        # 85%: Codex hard-caps them at a 272K window, so the global 50% would compact at ~136K. False = global `threshold`. Only that route; the same models via
+        # 85%: Codex hard-caps them at a 272K window, where the 75% small-window floor would compact at ~204K. False = global `threshold`. Only that route; the same models via
         # OpenAI direct, OpenRouter or Copilot keep the global value.
         "codex_gpt55_autoraise": True,
         # Show the one-time autoraise banner; False keeps the autoraise, hides the notice.
@@ -679,6 +679,11 @@ DEFAULT_CONFIG = {
         # Absolute server compaction trigger (input tokens). None follows the local trigger with a
         # safety margin; explicit values only clamp downward so the server goes first.
         "codex_responses_compact_threshold": None,
+        # Anthropic server-side context management for Claude on the native Anthropic API: clear
+        # old tool results first (last 3 tool uses and memory/skill_view/todo results kept), then
+        # server-side compaction below the local trigger; local compression stays as fallback.
+        # auto = on where supported; off = never send context_management.
+        "native_anthropic": "auto",
         # in_place: compaction rewrites the message list and system prompt WITHOUT rotating the
         # session id (no parent_session_id chain, no `name #N` renumbering), avoiding the
         # session-rotation bug cluster. Pre-compaction turns are soft-archived under the same id
@@ -753,7 +758,8 @@ DEFAULT_CONFIG = {
         # and aggregated. Case-insensitive URL substrings; copilot.tencent.com is always
         # stream-only.
         "stream_only_base_urls": [],
-        # Per-task blocks share one shape (_aux): provider "auto" = inherit the main model; base_url
+        # Per-task blocks share one shape (_aux): provider "auto" = inherit the main model (on a
+        # Claude main route, unpinned side tasks use Claude Haiku instead — pin model to opt out); base_url
         # overrides provider; api_key falls back to OPENAI_API_KEY; reasoning_effort:
         # none|minimal|low|medium|high|xhigh|max|ultra ("" = provider default); extra_body =
         # OpenAI-compatible request fields. Vision: download_timeout = image HTTP download (s).
@@ -801,16 +807,20 @@ DEFAULT_CONFIG = {
         "curator": _aux(600),
         "monitor": _aux(60),   # important-mail 0-10 scorer; high-volume, small model fine
         # Post-turn self-improvement fork (save memory / patch skill). "auto" = main model replaying
-        # the full conversation (warm cache); other models replay a compact digest (~3-5x cheaper).
-        # enabled=false skips auto spawns (/refine still works). An explicit max_input_tokens caps
-        # the SUM of replayed input tokens over the review loop (iterations capped at 16); the loop
-        # stops before crossing it. When unset, the runtime derives a budget from the active model
-        # context window. <= 0 = unlimited.
+        # the full conversation (warm cache) — or, on a Claude main route, Claude Haiku with the same
+        # credentials; other models replay a compact digest of the turns since the last review.
+        # enabled=false skips auto spawns (/refine still works). max_input_tokens caps the SUM of
+        # uncached input tokens over the review loop (iterations capped at 16); the loop stops
+        # before crossing it. Unset = 24000 (lowered to 75% of a smaller review model's window);
+        # <= 0 = unlimited. trigger: smart = an interval-due memory review runs only when the turns
+        # since the last review show something worth remembering (a stated fact/preference or
+        # correction, a new person/place/account, a completed task, a tool error the user answered);
+        # always = every interval. memory.nudge_interval stays the upper bound either way.
         # reasoning_effort is IGNORED while the review stays on the main model: the fork inherits the
         # conversation's reasoning config verbatim so its request bytes keep the parent's warm
         # prompt-cache prefix (#30532). Set provider/model below to route the review to another model
         # if you want a different effort level; a one-time warning says so when the key is set.
-        "background_review": {"enabled": True, **_aux(120)},
+        "background_review": {"enabled": True, **_aux(120, trigger="smart")},
         # No reasoning_effort on MoA blocks by design — configured PER SLOT in the preset
         # (moa.presets.<name>.reference_models[].reasoning_effort / aggregator.reasoning_effort).
         "moa_reference": _aux(900, reasoning_effort=False),
@@ -1304,6 +1314,11 @@ DEFAULT_CONFIG = {
         "nudge_interval": 10,
         # Scout uses built-in memory only; any other value is ignored.
         "provider": "",
+        # Idle-time consolidation of index + topic notes + graph (agent/ponder*.py), run from the
+        # cron tick per profile once the bot has been idle idle_minutes and memory changed. The
+        # model is auxiliary.memory_ponder (auto = the auxiliary routing). Budget: at most
+        # max_passes_per_day passes, each prompt capped at max_input_tokens.
+        "ponder": {"enabled": True, "idle_minutes": 30, "max_passes_per_day": 4, "max_input_tokens": 20000},
     },
     # Subagent delegation — override the provider:model used by delegate_task so children run on a
     # cheaper/faster model. Uses the same runtime provider resolution as CLI/gateway startup, so
@@ -1330,7 +1345,8 @@ DEFAULT_CONFIG = {
         # compression_threshold_tokens: optional absolute cap on a subagent's compaction TRIGGER
         # (not the request payload), applied as the lower of this and the child's ratio threshold.
         # 0 (default) = no subagent-specific cap; children compact where the parent does — the lower
-        # of 0.50 x window and the global compression.threshold_tokens cap. A replay of a 1,393-agent
+        # of the ratio threshold (compression.threshold, floored at 0.75 below a 512K window) and the
+        # global compression.threshold_tokens cap. A replay of a 1,393-agent
         # run showed 200K-400K caps within 5% of each other in cost once cache prefixes are intact,
         # and every compaction is a chance to lose detail, so the default stays off. A token count >= 16000 enables it;
         # other values (true, "200k") are config errors: warned and ignored.
@@ -1613,6 +1629,13 @@ DEFAULT_CONFIG = {
         # dials them instead of rejecting them as private. Empty = normal private-address verdict.
         "fake_ip_ranges": [],
         "redact_secrets": True,
+        # Prompt-injection check on web/search/browser/email tool results (agent/untrusted_content_classifier.py):
+        # "auto" = a strong regex hit flags at once, every other result of 40+ chars gets a short auxiliary-model
+        # check (Haiku when the main model is Claude), capped per session; "heuristic" = pre-filter only, never a
+        # model call; "off" = no check. A hit keeps the content and adds a warning
+        # inside its untrusted-content envelope.
+        "injection_classifier": "auto",
+        "injection_classifier_max_checks": 200,  # auto: model checks per session; then the pattern check decides
         # Persisted acknowledgement for unattended model overrides whose tier lets the vendor train
         # on prompts. The startup guard still warns every run; cost guards are unaffected.
         "allow_data_training_tiers_noninteractive": False,
@@ -1620,7 +1643,10 @@ DEFAULT_CONFIG = {
         # transport is used only when named explicitly. Transport timeout/error/invalid response
         # DENIES unless transport_fallback is "builtin". Presentation only: plugins cannot detect,
         # suppress, or auto-approve commands outside a correlated human response.
-        "approval": {"transport": "builtin", "transport_fallback": "deny"},
+        # external_effects: "declared" = a tool asks before a call only when its own risk declaration
+        # says so (tools/tool_risk.py; financial effects always ask); "always" = also ask before EVERY
+        # tool declaring external effects (unannotated MCP tools and undeclared plugin tools included).
+        "approval": {"transport": "builtin", "transport_fallback": "deny", "external_effects": "declared"},
         # Writes to agent-instruction files (AGENTS.md/CLAUDE.md/SOUL.md/.cursorrules, project-local
         # .scout config) always need human approval, even under yolo. Extra patterns are fnmatch
         # globs on the basename (e.g. "*.mdc").
@@ -1810,6 +1836,12 @@ DEFAULT_CONFIG = {
         # before failing with a structured 'target_busy' error. Deliveries are serialized per
         # profile with a cross-process file lock.
         "turn_wait_seconds": 120,
+        # Bots one group chat may seat (Desktop rooms and gateway-hosted rooms alike); enforced when a
+        # room is created and when a bot joins one. Clamped to 2..12. Read from the install root's config.
+        "max_group_members": 6,
+        # Bot-to-bot message_agent hops one request may travel (user → A → B is 2). A delegated agent can
+        # never message the agent that delegated to it — its answer already goes back automatically.
+        "max_delegation_hops": 2,
     },
     "code_execution": {  # execute_code settings (programmatic tool calls).
         # project = run in the session cwd with the active venv/conda python so project deps and
@@ -1857,6 +1889,10 @@ DEFAULT_CONFIG = {
             # Absolute cap on the embedded listing in tokens (chars/4), regardless of context size.
             # Range 200..60000.
             "listing_max_tokens": 4000,
+            # Provider-native tool search where the route offers it (Claude on the Anthropic API:
+            # server tool search with defer_loading, Scout's bridge tools not sent). "off" = keep the
+            # bridge on every route. See agent/tool_disclosure.py.
+            "native": "auto",
             # Tools replaced by the bridge by default. This list intentionally includes cold,
             # event-triggered built-ins; an explicit list replaces it wholesale and [] keeps every
             # tool eager. The runtime fallback in tools/tool_search.py derives from this value.
@@ -1869,6 +1905,9 @@ DEFAULT_CONFIG = {
                 "apply_layout", "read_terminal", "read_window_below", "focus_pane",
             ],
         },
+        # Tools that stay loaded when the route searches tools natively (tools.tool_search.native);
+        # every other tool is sent deferred and loaded by search. The bridge route ignores this.
+        "always_loaded": ["terminal", "read_file", "write_file", "patch", "search_files", "memory", "clarify", "todo"],
         # Opt-in: lets the agent install, enable and authorize MCP servers from the bundled
         # catalog (``manage_connections``) behind an approval card. Off = the tool is not offered.
         "connectors": {"enabled": False},
@@ -1918,6 +1957,10 @@ DEFAULT_CONFIG = {
         # Force IPv4. With broken/unreachable IPv6, Python tries AAAA first and hangs for the full
         # TCP timeout before falling back. True skips IPv6 entirely.
         "force_ipv4": False,
+        # Ceiling (seconds) on a provider's Retry-After cooldown, shared by the main retry loop and
+        # the post-exhaustion recovery ladder. 600 covers Anthropic Tier 1's ~171s token-bucket reset
+        # (a 120s cap re-tripped it, #26293) while refusing pathological values.
+        "max_retry_after_seconds": 600,
     },
     # Gateway monitoring: service health + redacted operational diagnostics exported over OTLP to an
     # operator endpoint (OTEL Collector, DataDog, ...). Content-free by construction: no prompts,
@@ -2483,6 +2526,17 @@ DEFAULT_CONFIG = {
             "freshness_minutes": 15,
             "max_attempts": 2,  # Crash-loop breaker: max automatic re-runs of one interrupted turn.
         },
+    },
+
+    # Where device_location and commute tracking send coordinates. Both receive the user's position:
+    # the geocoder (reverse lookups of the device fix, address search) and the router (origin and
+    # destination of every drive estimate). "" turns that service off: no street address, and the
+    # drive time falls back to a local straight-line estimate. The default router is OSRM's public
+    # demo server (free-flow speeds, no live traffic, no availability guarantee); point it at a
+    # self-hosted OSRM for anything heavier.
+    "location": {
+        "geocoding_url": "https://nominatim.openstreetmap.org",
+        "routing_url": "https://router.project-osrm.org",
     },
 
     # Google Vertex AI (Gemini). Auth is OAuth2 from a service-account JSON or ADC, NOT an API key;

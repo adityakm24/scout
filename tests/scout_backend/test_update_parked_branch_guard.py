@@ -212,6 +212,11 @@ def _patch_update_flow(monkeypatch, repo, run_real_git=True):
     repo (the whole point of these regressions).
     """
     monkeypatch.setattr(scout_main, "PROJECT_ROOT", repo)
+    # An installer-made checkout (receipt present, ignored like the real .gitignore): a receipt-less
+    # clone is refused up front as a developer checkout.
+    (repo / ".scout-bootstrap-complete").write_text("{}", encoding="utf-8")
+    with open(repo / ".git" / "info" / "exclude", "a", encoding="utf-8") as exclude:
+        exclude.write("\n.scout-bootstrap-complete\n")
     monkeypatch.setattr(scout_main, "_resolve_update_branch", lambda args: "main")
     monkeypatch.setattr(scout_main, "_is_windows", lambda: False)
     monkeypatch.setattr(main_install_repair, "_is_windows", lambda: False)

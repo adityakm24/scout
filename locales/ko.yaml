@@ -2613,7 +2613,7 @@ tips:
   t072: "display.compact: true를 설정하면 출력의 공백을 줄여 정보를 더 촘촘하게 보여줘요."
   t073: "display.busy_input_mode: queue를 설정하면 에이전트를 끊는 대신 메시지를 대기열에 넣고, steer로 설정하면 /steer를 통해 실행 중에 메시지를 주입해요."
   t074: "display.resume_display: minimal을 설정하면 세션 재개 시 전체 대화 요약을 건너뛰어요."
-  t075: "compression.threshold: 0.50을 설정해서 자동 압축이 실행되는 시점을 제어해요 (기본값: 컨텍스트의 50%)."
+  t075: "compression.threshold: 0.50을 설정해서 자동 압축이 실행되는 시점을 제어해요 (기본값: 컨텍스트의 50%, 512K 미만 창은 75%)."
   t076: "agent.max_turns: 1000을 설정하면 에이전트가 턴당 더 많은 도구 호출 단계를 수행할 수 있어요."
   t077: "file_read_max_chars: 200000을 설정하면 read_file 호출당 최대 내용 길이가 늘어나요."
   t078: "approvals.mode: smart를 설정하면 LLM이 안전한 명령은 자동 승인하고 위험한 명령은 자동 거부해요."

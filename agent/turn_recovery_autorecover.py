@@ -5,7 +5,8 @@ nothing left to move to (fallback stays first). While the provider is only *temp
 (5xx, overloaded/529, connect/read timeouts) and no answer text has reached the user yet, the
 turn parks with a visible countdown instead of ending in "API failed after N retries", then
 re-enters the ordinary retry loop. Cycles: ``agent.auto_recovery_cycles`` (default 5) with a
-jittered 15/30/60/60/60 s schedule; a provider ``Retry-After`` wins up to 120 s. Non-retryable
+jittered 15/30/60/60/60 s schedule; a provider ``Retry-After`` wins up to
+``network.max_retry_after_seconds`` (the main retry loop's ceiling, one value). Non-retryable
 classes (auth, format, content policy, billing, entitlement) never enter, and an interrupt
 cancels the wait cleanly. Overload-class errors use this same schedule — there is no separate
 overload backoff path.
@@ -27,8 +28,6 @@ _LADDER_REASONS = frozenset({FailoverReason.overloaded, FailoverReason.server_er
 
 _LADDER_BASE_DELAY_S = 15.0
 _LADDER_CAP_S = 60.0
-# A provider that names its own cooldown knows better than the schedule, within reason.
-_RETRY_AFTER_CAP_S = 120.0
 
 # How the user stops the wait on this surface; the ladder text must say so plainly.
 _STOP_HINTS = {
@@ -46,25 +45,14 @@ def auto_recovery_cycles(agent: Any) -> int:
     return max(int(getattr(agent, "_auto_recovery_cycles", 0) or 0), 0)
 
 
-def _retry_after_seconds(api_error: Any) -> Optional[float]:
-    """Provider-declared cooldown from the ``Retry-After`` header or a ``retry_after`` body field."""
-    from agent.retry_utils import parse_retry_after_seconds
-    value = parse_retry_after_seconds(getattr(getattr(api_error, "response", None), "headers", None))
-    if value is None:
-        body = getattr(api_error, "body", None)
-        if isinstance(body, dict):
-            nested = body.get("error")
-            value = parse_retry_after_seconds((nested if isinstance(nested, dict) else body).get("retry_after"))
-    return value if value is not None and value > 0 else None
-
-
-def ladder_wait_seconds(cycle: int, api_error: Any) -> float:
+def ladder_wait_seconds(cycle: int, api_error: Any, agent: Any = None) -> float:
     """Wait before recovery ``cycle`` (1-based): jittered 15/30/60/60/60 s, or the provider's
-    ``Retry-After`` when present (honoured past the 60 s cap, up to 120 s)."""
-    from agent.retry_utils import jittered_backoff
-    retry_after = _retry_after_seconds(api_error)
+    ``Retry-After`` when present — a provider that names its own cooldown knows better than the
+    schedule, so it is honoured past the 60 s cap up to the shared ``max_retry_after_seconds``."""
+    from agent.retry_utils import jittered_backoff, provider_retry_after_seconds
+    retry_after = provider_retry_after_seconds(api_error, agent)
     if retry_after is not None:
-        return min(retry_after, _RETRY_AFTER_CAP_S)
+        return retry_after
     return jittered_backoff(cycle, base_delay=_LADDER_BASE_DELAY_S, max_delay=_LADDER_CAP_S, jitter_ratio=0.2)
 
 
@@ -104,7 +92,7 @@ def auto_recover_after_exhaustion(
         return None
     cycle = used + 1
     _retry.auto_recovery_cycles_used = cycle
-    wait_s = ladder_wait_seconds(cycle, api_error)
+    wait_s = ladder_wait_seconds(cycle, api_error, agent)
     notice = ladder_notice(agent, wait_s=wait_s, cycle=cycle, total=total)
     # Durable line on every surface (CLI print, TUI status.update, gateway bubble, api_server SSE)
     # plus the live wait line (spinner / thinking.delta / activity heartbeat).

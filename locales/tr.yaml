@@ -2613,7 +2613,7 @@ tips:
   t072: "Daha yoğun bilgi için çıktıdaki boşlukları azaltmak üzere display.compact: true ayarlayın."
   t073: "Mesajları ajanı bölmek yerine sıraya almak için display.busy_input_mode: queue, /steer ile çalışma sırasında iletmek için steer ayarlayın."
   t074: "Oturuma devam ederken tam konuşma özetini atlamak için display.resume_display: minimal ayarlayın."
-  t075: "Otomatik sıkıştırmanın ne zaman tetikleneceğini denetlemek için compression.threshold: 0.50 ayarlayın (varsayılan: bağlamın %50'si)."
+  t075: "Otomatik sıkıştırmanın ne zaman tetikleneceğini denetlemek için compression.threshold: 0.50 ayarlayın (varsayılan: bağlamın %50'si; 512K altındaki pencerelerde %75)."
   t076: "Ajanın tur başına daha fazla araç çağrısı adımı atmasına izin vermek için agent.max_turns: 1000 ayarlayın."
   t077: "read_file çağrısı başına en fazla içeriği artırmak için file_read_max_chars: 200000 ayarlayın."
   t078: "Bir LLM'in güvenli komutları otomatik onaylaması ve tehlikelileri otomatik reddetmesi için approvals.mode: smart ayarlayın."

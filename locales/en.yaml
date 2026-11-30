@@ -2674,7 +2674,7 @@ tips:
   t072: "Set display.compact: true to reduce whitespace in output for denser information."
   t073: "Set display.busy_input_mode: queue to queue messages instead of interrupting the agent, or steer to inject them mid-run via /steer."
   t074: "Set display.resume_display: minimal to skip the full conversation recap on session resume."
-  t075: "Set compression.threshold: 0.50 to control when auto-compression fires (default: 50% of context)."
+  t075: "Set compression.threshold: 0.50 to control when auto-compression fires (default: 50% of context; 75% on windows under 512K)."
   t076: "Set agent.max_turns: 1000 to let the agent take more tool-calling steps per turn."
   t077: "Set file_read_max_chars: 200000 to increase the max content per read_file call."
   t078: "Set approvals.mode: smart to let an LLM auto-approve safe commands and auto-deny dangerous ones."

@@ -670,6 +670,7 @@ def _poll_bot_live_delivery_once(sid: str, session: dict) -> bool:
         started = _run_prompt_submit(f"__bot_dm__{delivery_id}", sid, session, claimed["message"],
                                      image_paths=[], terminal_callback=terminal_receipt,
                                      turn_author=claimed.get("author") or None,
+                                     display_kind=claimed.get("display_kind") or None,
                                      **({"display_metadata": {"notification_category": "diagnostic"}}
                                         if claimed.get("notification_category") == "diagnostic" else {}))
     except Exception as exc:

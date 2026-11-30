@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set
 
 from scout_constants import scout_home_key, normalize_scope
+from tools.tool_risk import BUILTIN_DEFAULT, FOREIGN_DEFAULT, ToolRisk, coerce_risk
 
 logger = logging.getLogger(__name__)
 
@@ -195,6 +196,13 @@ class ToolEntry:
     # Zero-arg callable whose dict is shallow-merged onto the schema at every get_definitions()
     # — for fields tracking runtime config (delegate_task's description reflects limits).
     dynamic_schema_overrides: Optional[Callable] = None
+    # What the tool declares about its output and effects (tools/tool_risk.py); every protection
+    # (untrusted envelope, injection screen, approval card) reads this, never a list of names.
+    risk: ToolRisk = BUILTIN_DEFAULT
+
+
+# Modules whose undeclared tools get the built-in default; anything else is foreign.
+_CORE_MODULE_PREFIXES = ("tools.", "agent.")
 
 
 class _PluginOverridePolicy:
@@ -668,10 +676,16 @@ class ToolRegistry:
         check_fn: Callable = None, requires_env: list = None, is_async: bool = False,
         description: str = "", emoji: str = "", max_result_size_chars: int | float | None = None,
         dynamic_schema_overrides: Callable = None, override: bool = False,
-        scope: Optional[str] = None):
+        scope: Optional[str] = None, risk: "ToolRisk | dict | None" = None):
         """Register a tool (called at import time by each tool file). ``override=True`` is an
         explicit opt-in for plugins replacing a built-in implementation (e.g. a headed-Chrome
-        browser backend); without it, cross-toolset shadowing is rejected."""
+        browser backend); without it, cross-toolset shadowing is rejected. ``risk`` declares the
+        tool's output trust and effects (``tools/tool_risk.py``); undeclared core tools get
+        ``BUILTIN_DEFAULT``, undeclared tools from anywhere else ``FOREIGN_DEFAULT``."""
+        risk = coerce_risk(risk)
+        if risk is None:
+            risk = (BUILTIN_DEFAULT if self._callable_module(handler).startswith(_CORE_MODULE_PREFIXES)
+                    else FOREIGN_DEFAULT)
         # Reject malformed schemas at registration, not at request time: a non-dict
         # ``parameters`` (e.g. a list) serializes into every provider request and 400s the
         # whole turn far from the offending plugin. Failing here names the culprit instead.
@@ -733,7 +747,7 @@ class ToolRegistry:
                 requires_env=requires_env or [], is_async=is_async,
                 description=description or schema.get("description", ""), emoji=emoji,
                 max_result_size_chars=max_result_size_chars,
-                dynamic_schema_overrides=dynamic_schema_overrides)
+                dynamic_schema_overrides=dynamic_schema_overrides, risk=risk)
             # Availability is derived per-tool (_toolset_has_exposable_tools), so this map no
             # longer gates a toolset; it still feeds get_toolset_requirements ->
             # TOOLSET_REQUIREMENTS["check_fn"], which banner.py reads (presence only,

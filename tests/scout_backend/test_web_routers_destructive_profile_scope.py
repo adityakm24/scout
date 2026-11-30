@@ -425,6 +425,7 @@ def test_forced_update_check_runs_in_the_named_profiles_scope(client, homes, mon
     monkeypatch.setattr(source_check, "check_for_updates", check)
     monkeypatch.setattr(actions, "_dashboard_local_update_managed_externally", lambda: False)
     monkeypatch.setattr(actions, "detect_install_method", lambda _root: "git")
+    monkeypatch.setattr("scout_backend.update_contract.developer_checkout_refusal", lambda _root: None)  # receipt-less test checkout
 
     resp = client.get("/api/scout/update/check?force=true&profile=worker_beta")
 

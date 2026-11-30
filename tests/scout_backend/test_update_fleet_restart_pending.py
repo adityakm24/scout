@@ -87,6 +87,7 @@ def _patch_update_deps(monkeypatch, tmp_path, run_side_effect):
     monkeypatch.setattr(scout_main, "PROJECT_ROOT", tmp_path)
     monkeypatch.setattr(update_cmd, "_prepare_updated_checkout", lambda *a, **k: None)
     (tmp_path / ".git").mkdir()
+    (tmp_path / ".scout-bootstrap-complete").write_text("{}", encoding="utf-8")  # installer-made, not a dev clone
     monkeypatch.setattr(scout_main, "_resolve_update_branch", lambda args: "main")
     monkeypatch.setattr(scout_main, "_is_windows", lambda: False)
     monkeypatch.setattr(main_install_repair, "_is_windows", lambda: False)

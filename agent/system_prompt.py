@@ -26,6 +26,7 @@ from agent.prompt_builder import (
 )
 from agent import prompt_builder as _pb
 from agent.runtime_cwd import resolve_agent_cwd, resolve_context_cwd
+from agent.untrusted_content import UNTRUSTED_CONTENT_GUIDANCE, session_reads_untrusted
 from scout_constants import get_default_scout_root, get_scout_home
 from utils import is_truthy_value
 
@@ -296,6 +297,10 @@ def _tool_guidance_block(agent: Any) -> Optional[str]:
         _kanban_guidance,
         _failing_connectors_note(),
         _google_account_note(agent) if "terminal" in names else None,
+        UNTRUSTED_CONTENT_GUIDANCE if session_reads_untrusted(names) else None,
+        # Only where a person reads the reply (clarify = a human can answer); coding and kanban
+        # workers keep technical failure detail.
+        _pb.PLAIN_FAILURE_GUIDANCE if "clarify" in names and not _kanban_guidance else None,
     ]
     return " ".join(g for g in tool_guidance if g) or None
 

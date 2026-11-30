@@ -2613,7 +2613,7 @@ tips:
   t072: "Socraigh display.compact: true chun spás bán san aschur a laghdú le haghaidh eolais níos dlúithe."
   t073: "Socraigh display.busy_input_mode: queue chun teachtaireachtaí a chur i scuaine in ionad cur isteach ar an ngníomhaire, nó steer chun iad a instealladh i lár rite trí /steer."
   t074: "Socraigh display.resume_display: minimal chun athchoimre iomlán an chomhrá a scipeáil agus seisiún á atosú."
-  t075: "Socraigh compression.threshold: 0.50 chun a rialú cathain a chuirtear tús le huathdhlúthú (réamhshocrú: 50% den chomhthéacs)."
+  t075: "Socraigh compression.threshold: 0.50 chun a rialú cathain a chuirtear tús le huathdhlúthú (réamhshocrú: 50% den chomhthéacs; 75% d'fhuinneoga faoi 512K)."
   t076: "Socraigh agent.max_turns: 1000 chun ligean don ghníomhaire níos mó céimeanna glaonna uirlisí a ghlacadh in aghaidh an tseala."
   t077: "Socraigh file_read_max_chars: 200000 chun an t-uasinneachar in aghaidh glao read_file a mhéadú."
   t078: "Socraigh approvals.mode: smart chun ligean do LLM orduithe sábháilte a cheadú go huathoibríoch agus orduithe contúirteacha a dhiúltú go huathoibríoch."

@@ -30,6 +30,7 @@ from agent.model_metadata import (
     MINIMUM_CONTEXT_LENGTH, fetch_model_metadata, is_local_endpoint, query_ollama_num_ctx
 )
 from agent.process_bootstrap import _install_safe_stdio
+from agent.retry_utils import normalize_max_retry_after_seconds
 from agent.subdirectory_hints import SubdirectoryHintTracker
 from agent.think_scrubber import StreamingThinkScrubber
 from agent.tool_guardrails import (
@@ -1371,6 +1372,11 @@ def _apply_agent_section(agent, _agent_cfg):
         agent._auto_recovery_cycles = max(int(_agent_section.get("auto_recovery_cycles", 5)), 0)
     except (TypeError, ValueError):
         agent._auto_recovery_cycles = 5
+    # One ceiling on provider Retry-After waits for the retry loop AND the recovery ladder
+    # (agent/retry_utils.py::provider_retry_after_seconds).
+    agent._max_retry_after_seconds = normalize_max_retry_after_seconds(
+        _cfg_dict(_agent_cfg, "network").get("max_retry_after_seconds")
+    )
 
 
 def _positive_int(raw: Any, *, reject: tuple = ()) -> Optional[int]:
@@ -1386,7 +1392,7 @@ def _positive_int(raw: Any, *, reject: tuple = ()) -> Optional[int]:
 
 def _compression_threshold(agent, cfg: Dict[str, Any]) -> tuple[float, bool]:
     """Global threshold merged with the per-model override; stashes the autoraise notice.
-    Codex gpt-5.4/5.5 raise to 85% (272K cap → 50% would compact at ~136K); the opt-out flag
+    Codex gpt-5.4/5.5 raise to 85% (272K cap → the 75% small-window floor would compact at ~204K); the opt-out flag
     restores the global value, and the notice has its own display gate."""
     threshold = float(cfg.get("threshold", 0.50))
     autoraise = _cfg_flag(cfg, "codex_gpt55_autoraise", True)

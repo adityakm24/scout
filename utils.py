@@ -10,7 +10,7 @@ import tempfile
 import threading
 import time
 from contextlib import suppress
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any, Union
 from urllib.parse import urlparse
 
@@ -34,6 +34,17 @@ def is_truthy_value(value: Any, default: bool = False) -> bool:
 def env_var_enabled(name: str, default: str = "") -> bool:
     """Return True when an environment variable is set to a truthy value."""
     return is_truthy_value(os.getenv(name, default), default=False)
+
+
+def home_path(value: Any) -> Path:
+    """``value`` as a Scout home ``Path``; ``TypeError`` unless it is a ``str`` or a real path.
+
+    ``Path()`` takes any ``os.PathLike``, and an unconfigured ``MagicMock`` is one whose ``__fspath__``
+    is a relative ``MagicMock/...`` string: a mocked home silently became a ``state.db`` under the
+    current directory instead of failing the test that forgot to configure it."""
+    if isinstance(value, (str, PurePath)):
+        return Path(value)
+    raise TypeError(f"a Scout home must be a str or Path, not {type(value).__name__}")
 
 
 def file_signature(st: os.stat_result) -> "tuple[int, int, int, int]":

@@ -2129,6 +2129,13 @@ def _update_preflight_handled(args) -> bool:
             **({"channel": args.channel} if getattr(args, "channel", None) else {}),
         )
         return True
+
+    from scout_backend.update_contract import developer_checkout_refusal
+
+    if not getattr(args, "force", False) and (refusal := developer_checkout_refusal(PROJECT_ROOT)):
+        print(refusal.message)
+        record_refusal_receipt(refusal)
+        sys.exit(2)
     return False
 
 

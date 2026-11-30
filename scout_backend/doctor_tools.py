@@ -193,7 +193,7 @@ def _check_git_and_rg(should_fix: bool, f: Finding) -> None:
         check_info(f"Install for faster search: {_system_package_install_cmd('ripgrep')}")
 
 
-_BUILTIN_TERMINAL_BACKENDS = {"local", "docker", "singularity", "modal", "daytona", "vercel_sandbox", "ssh"}
+_BUILTIN_TERMINAL_BACKENDS = {"openshell", "local", "docker", "singularity", "modal", "daytona", "vercel_sandbox", "ssh"}
 
 
 def _check_docker_backend(terminal_env: str, running_in_container: bool, issues: list[str]) -> None:
@@ -296,13 +296,31 @@ def _check_plugin_backend(terminal_env: str, issues: list[str]) -> None:
         _require(ok, (label, detail), (label, detail), detail.strip("()"), issues)
 
 
-_BACKEND_CHECKS = {"ssh": _check_ssh_backend, "daytona": _check_daytona_backend, "vercel_sandbox": _check_vercel_backend}
+def _check_openshell_backend(issues: list[str]) -> None:
+    """The default sandbox: installed AND its gateway answering, else the install/start command."""
+    from agent.nemoclaw_guardrails import OpenShellEnvironmentProvider
+
+    for ok, label, detail in OpenShellEnvironmentProvider().doctor_checks():
+        _require(ok, (label, detail), (label, detail), detail.strip("()"), issues)
+
+
+_BACKEND_CHECKS = {"openshell": _check_openshell_backend, "ssh": _check_ssh_backend,
+                   "daytona": _check_daytona_backend, "vercel_sandbox": _check_vercel_backend}
+
+
+def _configured_terminal_backend() -> str:
+    """The backend terminal tools will run on: the same config.yaml → TERMINAL_ENV bridge they use, so a
+    backend that only the defaults select (openshell) is checked too, not just an exported TERMINAL_ENV."""
+    from tools.terminal_tool import _get_env_config
+
+    return str(_get_env_config().get("env_type") or "local")
 
 
 @doctor_check()
 def _check_terminal_backend(should_fix: bool, f: Finding) -> None:
-    """Docker/SSH/Daytona/Vercel/plugin terminal backends, gated on TERMINAL_ENV."""
-    terminal_env = os.getenv("TERMINAL_ENV", "local")
+    """Docker/SSH/Daytona/Vercel/plugin terminal backends, gated on the configured terminal.backend."""
+    terminal_env = _configured_terminal_backend()
+    check_info(f"Terminal backend: {terminal_env} (terminal.backend in config.yaml)")
     try:
         from scout_constants import is_container as _is_container
         running_in_container = _is_container()

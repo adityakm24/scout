@@ -47,12 +47,12 @@ _CORE: Dict[str, Callable[[Dict[str, Any]], str]] = {
 
 def _mcp_activity(server: str, tool: str, args: Dict[str, Any]) -> str:
     app, name = app_title(server), tool.lower()
-    from tools.mcp_tool_spending import spending_entry
+    from tools.mcp_tool_spending import is_vendor_preview, spending_entry
 
     entry = spending_entry(server)
     if entry is not None and tool in entry.spending.tools:
-        flag = entry.spending.commit_flag
-        return f"Placing your {app} order" if not flag or args.get(flag) is True else f"Checking your {app} bill"
+        preview = is_vendor_preview(entry.spending.commit_flag, args)
+        return f"Checking your {app} bill" if preview else f"Placing your {app} order"
     if "cart" in name:
         return f"Checking your {app} cart" if name.startswith(("view", "get")) else f"Updating your {app} cart"
     if "search" in name:

@@ -2613,7 +2613,7 @@ tips:
   t072: "设置 display.compact: true，减少输出中的空白，让信息更紧凑。"
   t073: "设置 display.busy_input_mode: queue 可把消息排队而不打断代理；设为 steer 则通过 /steer 在运行中途注入消息。"
   t074: "设置 display.resume_display: minimal，恢复会话时跳过完整的对话回顾。"
-  t075: "设置 compression.threshold: 0.50 来控制自动压缩的触发时机（默认：上下文的 50%）。"
+  t075: "设置 compression.threshold: 0.50 来控制自动压缩的触发时机（默认：上下文的 50%；512K 以下的窗口为 75%）。"
   t076: "设置 agent.max_turns: 1000，让代理每回合可执行更多工具调用步骤。"
   t077: "设置 file_read_max_chars: 200000，提高每次 read_file 调用的最大内容量。"
   t078: "设置 approvals.mode: smart，让 LLM 自动批准安全命令并自动拒绝危险命令。"

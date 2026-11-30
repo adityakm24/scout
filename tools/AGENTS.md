@@ -37,6 +37,36 @@ toggled without touching `tools/` or `toolsets.py` (`plugins/AGENTS.md`).
    — discovery registers the schema, but a tool is only exposed if a toolset names it.
    `_SCOUT_CORE_TOOLS` is the default bundle every platform's base toolset inherits, not dead code.
 
+### Declaring risk (every tool: core, plugin, MCP, harness)
+
+Protections read what a tool declares at registration, never a list of names:
+`registry.register(..., risk=ToolRisk(...))` (`tools/tool_risk.py`). Two facets:
+- **`output`** — `"trusted"` (default; NemoClaw still redacts secrets), `"user_content"` (the user's
+  own files: passed verbatim, never rewritten), or `"untrusted"` with a `kind` (`web`, `search`,
+  `browser`, `email`, `mcp`, `document`, `other`): wrapped in the untrusted-content envelope at the
+  tool-result boundary, and `web`/`search`/`browser`/`email`/`document` are screened for injection.
+  Use `untrusted("web", ...)` for short.
+- **`effects`** — `"none"` (reads), `"local"` (this machine/sandbox/session), `"persistent"` (Scout's
+  standing state later turns act on: memory, saved places, scheduled jobs, skills), `"external"`
+  (outside Scout), `"financial"` (spends money). `readonly_actions` lists `action` values that only
+  read (cron `list`); `destinations` names the arguments saying where an external call goes.
+- **Taint** (`agent/turn_taint.py`): once a turn has outside content in it (a declared-untrusted
+  result, the terminal's Gmail read, another bot's DM or room line), a `persistent` call, or an
+  `external` call to a declared destination the user never wrote, needs a once/deny card (memory
+  uses its provenance staging instead: `approval="self"`). Clean turns get no new card. `approval`: `"policy"` (default: financial always asks,
+  external asks only under `security.approval.external_effects: always`), `"always"` (ask before
+  every call; a `local` tool with a `path` argument gets the per-folder scope), or `"self"` (the tool
+  shows its own card — `external_action`, the MCP order card — so the generic gate stays out).
+  `action` is the card's wording ("write a file").
+
+Undeclared core tools (`tools.*`/`agent.*` handlers) default to trusted/local; anything else
+(plugins, harnesses) to trusted/external. MCP tools derive theirs from the server's annotations
+(`tools/mcp_tool_risk.py`: `readOnlyHint` → none, not destructive + not open-world → local, else
+external; output always untrusted). The one per-call refinement is the terminal's Gmail read
+(`agent/untrusted_content.py::untrusted_kind`). `tests/tools/test_tool_risk_declarations.py` holds
+the built-in protections contract: a declaration change that alters a built-in's envelope or card
+fails it.
+
 Rules for tool code:
 - **Schema descriptions must not name tools from other toolsets** (`browser_navigate` saying "prefer
   web_search"). Those tools may be unavailable (missing key, disabled toolset) and the model
@@ -89,6 +119,15 @@ selection, `None` included, loses `USER_AGENT_DENIED_TOOLS`. Consequences when a
 - Nothing crosses back from the Browser Agent except `agent_bridge.protocol`'s enums and typed
   fields, re-checked by the NeMo Guardrails rail (`agent_bridge/nemo_guard/`) in the guard sandbox.
 
+### Progressive tool disclosure is per route (`agent/tool_disclosure.py`)
+
+`tools/tool_search*.py` is the `bridge` strategy. A provider profile may declare a native one
+(`ProviderProfile.native_tool_disclosure`; Anthropic declares `native_anthropic`): on that route
+the request sends every tool, the deferrable ones `defer_loading: true` (all but
+`tools.always_loaded`), plus the server tool search tool, and no bridge tools. The projection is
+built once per tool snapshot (byte-stable); `agent.tools` itself is untouched. Server tool-search
+results ride `anthropic_server_blocks` (durable in state.db, `agent/anthropic_server_blocks.py`).
+
 ## Backends and providers inside tools/
 
 Several tools front pluggable backends: terminal environments in `tools/environments/` (local,
@@ -137,25 +176,36 @@ it is never the first signal a live parent receives.
 
 ## Delegation (`tools/delegate_tool.py`)
 
-Spawns a subagent with isolated context + terminal session; the parent waits for the summary unless
-`background=true`, which returns a delegation id and re-enters the result via the async-delegation
-completion queue. Shapes: single (`goal` + optional `context`, `toolsets`) or batch (`tasks: [...]`,
-concurrency capped by `delegation.max_concurrent_children`, default 3). A background batch returns as ONE
+Spawns a subagent with isolated context + terminal session. A top-level MODEL call always runs in the
+background (`run_agent._dispatch_delegate_task` ignores the schema's `background` arg): it returns a
+delegation id and the result re-enters via the async-delegation completion queue; an orchestrator child
+(depth > 0) runs synchronously. Shapes: single (`goal` + optional `context`, `toolsets`) or batch
+(`tasks: [...]`, concurrency capped by `delegation.max_concurrent_children`, default 10, which also caps
+live background units; at capacity a new background dispatch runs synchronously instead of queueing). A background batch returns as ONE
 completion by default; with `delegation.independent_completions` it is split into completion **units**
 (`delegate_tool_dispatch._units_of`): tasks sharing a `group` join and report together; each ungrouped
 task reports alone as it finishes. Units of one call share ONE pool slot (`slot_key` in
 `async_delegation._dispatch`) — never count units against capacity; the executor is sized by live UNITS
 and the stall clock arms when the runner starts, so a queued unit is never judged stalled. Roles: `leaf` (default;
-no `delegate_task`, `clarify`, `memory`, `send_message`, `cronjob`; keeps `execute_code`) and
+loses every tool in `delegate_tool_toolsets.py::DELEGATE_BLOCKED_TOOLS` — `delegate_task`, `clarify`,
+`memory`, `cronjob_manage`, ... — plus the `kanban` toolset; keeps `execute_code`) and
 `orchestrator` (keeps `delegate_task`; gated by `delegation.orchestrator_enabled`, bounded by
-`delegation.max_spawn_depth`, default 2). Config knobs under `delegation:`:
+`delegation.max_spawn_depth`, default 1 = flat, so orchestration needs it raised to 2+; floor 1, no ceiling). Config knobs under `delegation:`:
 `max_concurrent_children, independent_completions, max_spawn_depth, child_timeout_seconds, orchestrator_enabled,
 subagent_auto_approve, inherit_mcp_toolsets, max_iterations`. **Child processes:** a child's background
 processes are killed at its teardown and their notices are suppressed in the parent; `process_manage(action="handoff")`
 (children only) flips `ProcessSession.owner_task_id` to the parent under the registry lock
 (`process_registry.transfer_ownership`) so the completion routes and reaps by the new owner; un-handed leftovers land on
-the result as `orphaned_processes`, exited-but-never-read notify processes as `unread_completions` (`_ChildRun.account_background_processes`, before `cleanup` kills them). **Child kernels:** a child's `execute_code` kernels are keyed `<parent-owner>::child::<child-session-id>`, pinned against the `max_session_kernels` LRU cap while the child runs and disposed by `cleanup` (`code_kernel.shutdown_kernels_for_delegated_child`) — never let a finished child's kernel squat the cap. **output_schema:** a miss after the one retry keeps `status: completed` with the raw text in `summary` plus `schema_valid: false` / `schema_errors` / `schema_note` — never discard a child's result. **Durability:** background
-delegation is process-local; work that must survive restart uses `cronjob` or
+the result as `orphaned_processes`, exited-but-never-read notify processes as `unread_completions` (`_ChildRun.account_background_processes`, before `cleanup` kills them). **Child kernels:** a child's `execute_code` kernels are keyed `<parent-owner>::child::<child-session-id>`, pinned against the `max_session_kernels` LRU cap while the child runs and disposed by `cleanup` (`code_kernel.shutdown_kernels_for_delegated_child`) — never let a finished child's kernel squat the cap. **output_schema:** a miss after the one retry keeps `status: completed` with the raw text in `summary` plus `schema_valid: false` / `schema_errors` / `schema_note` — never discard a child's result. **Durability:** the child RUN is
+process-local and is never resumed after a restart (a half-run child may have run commands or edited files,
+so replaying its goal is unsafe), but its outcome is durable: every dispatch is a row in the profile's
+`state.db` `async_delegations` ledger (`async_delegation._persist_dispatch`: owner session ids, owner pid +
+start time, goal/context/toolsets/role/model, state, result), finished children of a unit are recorded as they
+land (`record_unit_child`), and on the next start `restore_undelivered_completions` →
+`recover_abandoned_delegations` turns a row whose owner process died into a terminal `unknown` completion with
+the reason, any recorded child results, transcript tails and a git-state hint, queued for the OWNING session
+(ownership-checked, `restored=True`); live processes sweep dead owners via `maybe_sweep_orphaned_completions`.
+Work that must actually continue across a restart uses `cronjob` or
 `terminal(background=True, notify_on_complete=True)`. `heartbeat=N` on the same spawn emits a `heartbeat` event (type on the completion queue; delta output only, `HEARTBEAT_MIN_SECONDS` floor, one daemon timer thread for all sessions in `process_registry.py::ProcessRegistry._heartbeat_loop`) — every surface that renders `watch_match` must render `heartbeat` (`process_registry_notifications.py`, `gateway/run.py::_drain_gateway_watch_events`, `tui_gateway/session_notifications.py::_DEDUP_EXTRA_FIELDS`). **Stop fan-out:** a turn's hard interrupt reaches only
 `_active_children`; background units are detached at dispatch, so every stop surface (gateway `/stop` busy AND
 idle paths, TUI `session.interrupt`, ACP `cancel`, CLI `/stop` via `interrupt_all`) calls

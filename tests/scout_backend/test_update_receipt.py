@@ -201,6 +201,7 @@ class TestCommandBoundaryFinalization:
         monkeypatch.setattr(
             scout_main, "detect_install_method", lambda *a, **k: "git", raising=False
         )
+        monkeypatch.setattr("scout_backend.update_contract.developer_checkout_refusal", lambda _root: None)  # receipt-less test checkout
         monkeypatch.setattr(
             scout_main,
             "_install_hangup_protection",

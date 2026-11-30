@@ -1620,7 +1620,9 @@ def _profile_runtime_scope(
     ``os.environ``, so subprocesses never inherit cross-profile secrets."""
     from scout_constants import set_scout_home_override, reset_scout_home_override
     from agent.secret_scope import set_secret_scope, reset_secret_scope
+    from utils import home_path
 
+    profile_home = home_path(profile_home)
     home_token = secret_token = None
     try:
         home_token = set_scout_home_override(str(profile_home))

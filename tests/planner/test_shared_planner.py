@@ -116,12 +116,12 @@ def test_commute_arrival_reminder_uses_live_location_threshold(home):
     from tools.commute_eta_sync_tool import _write_active_sync
 
     _write_active_sync({
-        "sync_id": "test_netapp_commute",
+        "sync_id": "test_office_commute",
         "status": "tracking",
         "created_at": time.time(),
         "last_checked_at": time.time(),
         "last_user_eta_minutes": 38,
-        "destination": {"name": "NetApp Hoodi", "lat": 12.9943, "lng": 77.7084},
+        "destination": {"name": "Acme Tower", "lat": 12.9716, "lng": 77.5946},
     })
 
     res = _agent("reminder_add", text="Eat pasta now! 🍝", when="5 mins before arrival")

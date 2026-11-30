@@ -7,6 +7,7 @@ when it would take the checkout's own commits off the branch.
 import asyncio
 import subprocess
 
+from scout_backend.source_stamp import BOOTSTRAP_RECEIPT
 from scout_backend.web_routers import actions
 
 
@@ -23,6 +24,8 @@ def _checkout(tmp_path, local_commits):
     _git(origin, "commit", "-q", "--allow-empty", "-m", "base")
     work = tmp_path / "work"
     _git(tmp_path, "clone", "-q", str(origin), str(work))
+    # An installer-made checkout: a receipt-less clone is refused earlier as a developer checkout.
+    (work / BOOTSTRAP_RECEIPT).write_text("{}", encoding="utf-8")
     for n in range(local_commits):
         _git(work, "commit", "-q", "--allow-empty", "-m", f"local {n}")
     return work

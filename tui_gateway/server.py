@@ -26,7 +26,7 @@ from scout_constants import (
     get_scout_home, get_scout_home_override, get_process_scout_home, profile_name_for_home,
     reset_scout_home_override, set_scout_home_override)
 from scout_backend.env_loader import load_scout_dotenv
-from utils import file_signature, is_truthy_value
+from utils import file_signature, home_path, is_truthy_value
 from scout_state_ids import new_session_id
 from tools.environments.local import scout_subprocess_env
 from agent.replay_cleanup import canonicalize_replay_history
@@ -406,7 +406,7 @@ def _launch_home() -> Path:
     another profile (#102526). Resolving here rather than at import time lets a harness that
     redirects ``SCOUT_HOME`` after import be honoured (#112692)."""
     home = _scout_home if _scout_home != _SCOUT_HOME_AT_IMPORT else get_process_scout_home()
-    return Path(home)
+    return home_path(home)
 
 
 def _launch_state_db_path() -> Path:

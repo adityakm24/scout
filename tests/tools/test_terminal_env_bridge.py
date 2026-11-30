@@ -109,12 +109,15 @@ def test_env_is_preserved_when_config_has_no_terminal_section(monkeypatch):
 
 
 def test_defaults_backfill_when_neither_config_nor_env_selects_backend():
+    from scout_backend.config import DEFAULT_CONFIG
+
     _write_config("{}\n")
 
     config = terminal_tool._get_env_config()
 
-    assert config["env_type"] == "local"
-    assert os.environ["TERMINAL_ENV"] == "local"
+    default_backend = DEFAULT_CONFIG["terminal"]["backend"]
+    assert config["env_type"] == default_backend
+    assert os.environ["TERMINAL_ENV"] == default_backend
 
 
 
