@@ -1,9 +1,11 @@
 import { useStore } from '@nanostores/react'
+import { atom } from 'nanostores'
 import {
   type FormEvent,
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
+  useCallback,
   useEffect,
   useRef,
   useState
@@ -12,6 +14,8 @@ import { createPortal } from 'react-dom'
 
 import {
   type BrowserScreenLease,
+  type BrowserScreenPage,
+  type ComputerAccess,
   getBrowserScreen,
   observeBrowserScreen,
   setBrowserScreenControl,
@@ -27,6 +31,8 @@ import { $activeGatewayProfile } from '@/store/profile'
 import { type AgentCursor, BrowserFrame, type BrowserTab } from './browser-frame'
 
 const POLL_MS = 3000
+// This viewer's id, kept across reconnects: the lease names it, so a fresh id would hand control away.
+const $viewerId = atom<string | undefined>(undefined)
 const MOVE_THROTTLE_MS = 40
 const BUTTONS: Record<number, string> = { 0: 'left', 1: 'middle', 2: 'right' }
 // A finger that moves further than this is scrolling the page, not tapping it.
@@ -55,8 +61,35 @@ function Asleep({ title, detail }: { detail: string; title: string }) {
   )
 }
 
+/** Status level: what the bot is doing, as text — the backend serves no pixels at this level. */
+function StatusOnly({ page }: { page: BrowserScreenPage | null }) {
+  const { t } = useI18n()
+  const copy = t.agentPanel.computer
+  const title = page?.title.trim() || hostOf(page?.url)
+
+  return (
+    <div className="flex flex-col gap-2 rounded-2xl bg-(--ui-bg-elevated) px-5 py-4 ring-1 ring-(--ui-stroke-tertiary)">
+      <p className="m-0 flex items-center gap-2 text-sm font-medium text-(--ui-text-primary)">
+        <Eye size={16} />
+        {title ? copy.statusBrowsing(title) : copy.statusIdle}
+      </p>
+      {page?.url ? <p className="m-0 truncate text-xs text-(--ui-text-tertiary)">{page.url}</p> : null}
+      <p className="m-0 text-xs text-(--ui-text-tertiary)">{copy.statusOnlyDetail}</p>
+    </div>
+  )
+}
+
+function hostOf(url?: string) {
+  try {
+    return url ? new URL(url).host : ''
+  } catch {
+    return ''
+  }
+}
+
 /** The Browser Agent's live screen: watch it work, take control (log in, solve a check), hand it back.
- *  Input reaches the browser only while this window holds the lease; the backend enforces that. */
+ *  What a viewer gets is the bot's computer access level (Status / Preview / Takeover), and input
+ *  reaches the browser only at Takeover while this window holds the lease; the backend enforces both. */
 export function ComputerTab() {
   const { t } = useI18n()
   const copy = t.agentPanel.computer
@@ -64,9 +97,15 @@ export function ComputerTab() {
   const [running, setRunning] = useState(false)
   const [frame, setFrame] = useState<Frame | null>(null)
   const [lease, setLease] = useState<BrowserScreenLease | null>(null)
+  // An older backend reports no level and serves everyone like Takeover.
+  const [access, setAccess] = useState<ComputerAccess>('takeover')
+  const [page, setPage] = useState<BrowserScreenPage | null>(null)
   const [viewer, setViewer] = useState<{ hash: string; id: string } | null>(null)
   const [socket, setSocket] = useState<WebSocket | null>(null)
   const lastMove = useRef(0)
+  // Focus the full-screen viewer once when it opens. An inline ref runs on every commit (every
+  // frame), stealing focus from the address bar and the phone keyboard.
+  const focusOnMount = useCallback((el: HTMLElement | null) => el?.focus(), [])
   const [full, setFull] = useState(false)
   const [tabs, setTabs] = useState<BrowserTab[]>([])
   const [cursor, setCursor] = useState<AgentCursor | null>(null)
@@ -75,7 +114,9 @@ export function ComputerTab() {
   const keyboardInput = useRef<HTMLInputElement>(null)
   const coarse = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
 
-  const inControl = Boolean(viewer && lease?.holder === 'human' && lease.viewer_hash === viewer.hash)
+  const canControl = access === 'takeover'
+  const liveView = access !== 'status'
+  const inControl = Boolean(canControl && viewer && lease?.holder === 'human' && lease.viewer_hash === viewer.hash)
 
   useEffect(() => {
     let alive = true
@@ -86,6 +127,8 @@ export function ComputerTab() {
           if (alive) {
             setRunning(status.running)
             setLease(status.lease)
+            setAccess(status.access ?? 'takeover')
+            setPage(status.page ?? null)
           }
         })
         .catch(() => alive && setRunning(false))
@@ -100,7 +143,7 @@ export function ComputerTab() {
   }, [profile])
 
   useEffect(() => {
-    if (!running) {
+    if (!running || !liveView) {
       setFrame(null)
 
       return
@@ -111,13 +154,14 @@ export function ComputerTab() {
 
     void (async () => {
       try {
-        const observed = await observeBrowserScreen(profile)
+        const observed = await observeBrowserScreen(profile, $viewerId.get())
         const url = await resolveSiblingWsUrl({ profile }, observed.path, { stripGatewayCredential: true })
 
         if (closed) {
           return
         }
 
+        $viewerId.set(observed.viewer_id)
         setViewer({ hash: await viewerHash(observed.viewer_id), id: observed.viewer_id })
         setLease(observed.lease)
         ws = new WebSocket(`${url}${url.includes('?') ? '&' : '?'}ticket=${encodeURIComponent(observed.ticket)}`)
@@ -158,7 +202,7 @@ export function ComputerTab() {
       ws?.close()
       setSocket(null)
     }
-  }, [profile, running])
+  }, [liveView, profile, running])
 
   const send = (msg: Record<string, unknown>) => {
     if (inControl && socket?.readyState === WebSocket.OPEN) {
@@ -298,7 +342,7 @@ export function ComputerTab() {
   }
 
   const toggleControl = async () => {
-    if (!viewer) {
+    if (!viewer || (!canControl && !inControl)) {
       return
     }
 
@@ -328,6 +372,18 @@ export function ComputerTab() {
     )
   }
 
+  if (!liveView) {
+    return (
+      <figure className="m-0 flex flex-col items-center gap-3 px-4 pt-4 pb-6">
+        <div className="flex w-full flex-col gap-1">
+          <p className="m-0 text-xs font-medium text-(--ui-text-secondary)">{copy.statusOnly}</p>
+          <StatusOnly page={page} />
+        </div>
+        <figcaption className="text-xs text-(--ui-text-tertiary)">{copy.caption}</figcaption>
+      </figure>
+    )
+  }
+
   // One live stream, shown as a thumbnail in the panel and full size in the viewer.
   const stream = (size: 'full' | 'panel') =>
     frame ? (
@@ -335,7 +391,7 @@ export function ComputerTab() {
         alt={copy.caption}
         className={cn(
           'block select-none',
-          'h-auto w-full',
+          'aspect-[16/10] h-auto w-full object-contain',
           size === 'full' && !inControl && 'cursor-default',
           size === 'full' && inControl && 'touch-none'
         )}
@@ -393,7 +449,7 @@ export function ComputerTab() {
                 key('keyDown')(e)
               }}
               onKeyUp={key('keyUp')}
-              ref={el => el?.focus()}
+              ref={focusOnMount}
               role="dialog"
               tabIndex={0}
             >
@@ -417,22 +473,26 @@ export function ComputerTab() {
               </div>
               <div className="flex shrink-0 justify-center py-5">
                 <div className="relative flex items-center gap-1 rounded-full bg-white p-1 pl-4 text-sm text-[#3a3a3a] shadow-xl">
-                  <span className="flex items-center gap-2 pr-2">
+                  <span className="flex items-center gap-2 pr-2" title={canControl ? undefined : copy.viewOnlyHint}>
                     {inControl ? <Pointer size={16} /> : <Eye size={16} />}
-                    {inControl ? copy.youreInControl : copy.watching}
+                    {inControl ? copy.youreInControl : canControl ? copy.watching : copy.viewOnly}
                   </span>
-                  <button
-                    className="rounded-full px-3.5 py-1.5 font-medium transition-opacity hover:opacity-85 disabled:opacity-50"
-                    disabled={!viewer}
-                    onClick={() => void toggleControl()}
-                    // Fixed light/dark pair: the pill sits on the dark viewer whatever the app theme is.
-                    style={
-                      inControl ? { background: '#ececec', color: '#1f1f1f' } : { background: '#161616', color: '#fff' }
-                    }
-                    type="button"
-                  >
-                    {inControl ? copy.stop : copy.takeOver}
-                  </button>
+                  {canControl ? (
+                    <button
+                      className="rounded-full px-3.5 py-1.5 font-medium transition-opacity hover:opacity-85 disabled:opacity-50"
+                      disabled={!viewer}
+                      onClick={() => void toggleControl()}
+                      // Fixed light/dark pair: the pill sits on the dark viewer whatever the app theme is.
+                      style={
+                        inControl
+                          ? { background: '#ececec', color: '#1f1f1f' }
+                          : { background: '#161616', color: '#fff' }
+                      }
+                      type="button"
+                    >
+                      {inControl ? copy.stop : copy.takeOver}
+                    </button>
+                  ) : null}
                   {inControl && coarse ? (
                     <button
                       aria-label={copy.keyboard}

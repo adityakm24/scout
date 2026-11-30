@@ -109,10 +109,9 @@ it('removes Stop controls from historical working rows after the room settles', 
   activity.recordGroupActivity('Settled', { kind: 'settled', member: null })
 
   render(<GroupChatWorkspace group="Settled" members={[{ name: 'builder' }]} />)
-  fireEvent.click(screen.getByRole('button', { name: /^Activity/ }))
 
-  expect(screen.getByText('builder is working…')).toBeTruthy()
-  expect(screen.getByText('builder replied')).toBeTruthy()
-  expect(screen.getByText('turn settled')).toBeTruthy()
+  // A settled room with nothing failed shows no Activity strip at all (iMessage-quiet), and so
+  // can carry no stale Stop control from its historical working row.
+  expect(screen.queryByRole('button', { name: /^Activity/ })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
 })

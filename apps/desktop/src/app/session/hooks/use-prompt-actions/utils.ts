@@ -685,12 +685,6 @@ export function visibleUserOrdinal(messages: readonly ChatMessage[], end: number
   return visibleUserMessageIndices(messages).filter(index => index < end).length
 }
 
-export function visibleUserIndexAtOrdinal(messages: readonly ChatMessage[], targetOrdinal: number): number {
-  const indices = visibleUserMessageIndices(messages)
-
-  return targetOrdinal >= 0 && targetOrdinal < indices.length ? indices[targetOrdinal] : -1
-}
-
 export interface SubmitTextOptions {
   attachments?: ComposerAttachment[]
   /** The composer scope key that was actually loaded when this text was

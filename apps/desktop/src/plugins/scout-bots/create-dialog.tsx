@@ -7,52 +7,32 @@
  * the name pattern that gates the draft.
  */
 
-import {
-  Badge,
-  Button,
-  Checkbox,
-  cn,
-  Codicon,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DisclosureCaret,
-  GlyphSpinner,
-  host,
-  Input,
-  queryClient,
-  RowButton,
-  SearchField,
-  SegmentedControl,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-  Textarea,
-  Tip,
-  useI18n,
-  useValue
-} from '@scout/plugin-sdk'
+import { Badge, Button, Checkbox, cn, Codicon, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DisclosureCaret, GlyphSpinner, host, Input, isBackfilledFacePng, queryClient, RowButton, SearchField, SegmentedControl, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea, Tip, useI18n, useValue } from '@scout/plugin-sdk'
 import { useEffect, useRef, useState } from 'react'
 
-import { avatarColor, blobatarSvg, botAppearance, BotFace } from './avatar'
-import { isBackfilledFacePng } from './avatar-image'
+import { avatarColor, botAppearance, BotFace } from './avatar'
 import { AvatarPicker } from './avatar-picker'
 import { $selectedBot } from './bot-state'
 import { createCanonicalChat } from './canonical-chat'
-import { $botMeta, botHandle, botRosterKey, filterBots, ROSTER_KEY, saveBotMeta } from './data'
+import {
+  $botMeta,
+  $groupMemberLimit,
+  $lastRoster,
+  botHandle,
+  botRosterKey,
+  filterBots,
+  ROSTER_KEY,
+  saveBotMeta
+} from './data'
 import { labeled, ResizableFrame } from './dialog-parts'
-import { GROUP_CHAT_MAX_MEMBERS, mintGroupRoomId, uniqueGroupChatName, updateGroupChat } from './group-chat'
+import { mintGroupRoomId, uniqueGroupChatName, updateGroupChat } from './group-chat'
 import type { GroupChatRoom } from './group-chat'
 import { GroupImageControls } from './group-chat-parts'
-import { setGroupMembership } from './group-chat-view-members'
+import { groupIsFull, setGroupMembership } from './group-chat-view-members'
 import {
   botGroups,
   durableGroupChatMembers,
+  groupChatMemberBots,
   groupMembershipPatch,
   knownGroups,
   liveGroupChatNames
@@ -133,9 +113,8 @@ export function CreateAgentDialog({ open, onClose, onConfigureModel, roster }: C
   const flightRef = useRef<Promise<null | string> | null>(null)
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
-  // Default shapes mode: deterministic blob face drawn from the agent's name
-  // (falls back to the legacy shape vocabulary on older SDKs).
-  const [shape, setShape] = useState(blobatarSvg ? 'blobatar' : 'circle')
+  // Default: a pixel character whose silhouette and colour follow the bot's name.
+  const [shape, setShape] = useState('pixel')
   const [color, setColor] = useState<null | string>(null)
   const [image, setImage] = useState<null | string>(null)
   const [advanced, setAdvanced] = useState(false)
@@ -266,7 +245,7 @@ export function CreateAgentDialog({ open, onClose, onConfigureModel, roster }: C
     setName('')
     setTitle('')
     setDescription('')
-    setShape(blobatarSvg ? 'blobatar' : 'circle')
+    setShape('pixel')
     setColor(null)
     setImage(null)
     setAdvanced(false)
@@ -446,6 +425,9 @@ export function CreateAgentDialog({ open, onClose, onConfigureModel, roster }: C
         /* capability application is best-effort */
       }
 
+      // A look the person chose sticks; the untouched default keeps following the name.
+      const picked = shape !== 'pixel' || color != null || Boolean(image)
+
       if (remoteTarget) {
         // The bot lives on ANOTHER machine — local bot-meta is scoped to the
         // active gateway, so write appearance/title into the remote
@@ -457,7 +439,8 @@ export function CreateAgentDialog({ open, onClose, onConfigureModel, roster }: C
           image,
           imageKind: image ? 'photo' : 'shape',
           title: botTitle,
-          created: Date.now()
+          created: Date.now(),
+          custom: picked
         }
 
         try {
@@ -485,7 +468,8 @@ export function CreateAgentDialog({ open, onClose, onConfigureModel, roster }: C
           image,
           imageKind: image ? 'photo' : 'shape',
           title: botTitle,
-          created: Date.now()
+          created: Date.now(),
+          custom: picked
         })
       }
 
@@ -1046,14 +1030,21 @@ export function GroupDialog({ bot, onClose }: GroupDialogProps) {
   const current = botGroups(botRosterMeta(bot, meta))
   const groups = knownGroups(meta)
 
+  const limit: number = useValue($groupMemberLimit)
+  const roster: RosterRow[] = useValue($lastRoster)
+  const full = (group: string) => groupIsFull(groupChatMemberBots(group, roster, meta), bot, limit)
+
   const setMembership = (group: string, enabled: boolean) => {
-    void setGroupMembership(bot, group, enabled)
-    host.notify({
-      kind: 'info',
-      message: enabled
-        ? `${displayName(bot, botRosterMeta(bot, meta))} added to “${group}”`
-        : `${displayName(bot, botRosterMeta(bot, meta))} removed from “${group}”`
-    })
+    void setGroupMembership(bot, group, enabled).then(
+      () =>
+        host.notify({
+          kind: 'info',
+          message: enabled
+            ? `${displayName(bot, botRosterMeta(bot, meta))} added to “${group}”`
+            : `${displayName(bot, botRosterMeta(bot, meta))} removed from “${group}”`
+        }),
+      error => host.notify({ kind: 'error', message: String(error instanceof Error ? error.message : error) })
+    )
   }
 
   return (
@@ -1074,13 +1065,22 @@ export function GroupDialog({ bot, onClose }: GroupDialogProps) {
           <div className="grid gap-1.5">
             {groups.map(group => {
               const enabled = current.includes(group)
+              const blocked = !enabled && full(group)
 
               return (
                 <label
-                  className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-(--chrome-action-hover)"
+                  className={cn(
+                    'flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-(--chrome-action-hover)',
+                    blocked && 'cursor-not-allowed opacity-60'
+                  )}
                   key={group}
+                  title={blocked ? b.group.groupFull(group, limit) : undefined}
                 >
-                  <Checkbox checked={enabled} onCheckedChange={checked => setMembership(group, checked === true)} />
+                  <Checkbox
+                    checked={enabled}
+                    disabled={blocked}
+                    onCheckedChange={checked => setMembership(group, checked === true)}
+                  />
                   <span>{group}</span>
                 </label>
               )
@@ -1166,7 +1166,8 @@ export function CreateGroupChatDialog({ open, roster, onClose, onCreated }: Crea
   const selectableRoster = roster.filter(bot => !bot?.ghost)
   const selected = selectableRoster.filter(bot => checked[botRosterKey(bot)])
   const visible: RosterRow[] = filterBots(selectableRoster, allMeta, query)
-  const atCap = selected.length >= GROUP_CHAT_MAX_MEMBERS
+  const limit: number = useValue($groupMemberLimit)
+  const atCap = selected.length >= limit
 
   const placeholder = selected.length
     ? selected.map(bot => displayName(bot, botRosterMeta(bot, allMeta))).join(', ')
@@ -1177,7 +1178,7 @@ export function CreateGroupChatDialog({ open, roster, onClose, onCreated }: Crea
   const create = () => {
     const base = (name.trim() || placeholder).slice(0, 64)
 
-    if (selected.length < 2 || !base) {
+    if (selected.length < 2 || selected.length > limit || !base) {
       return
     }
 
@@ -1238,7 +1239,7 @@ export function CreateGroupChatDialog({ open, roster, onClose, onCreated }: Crea
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>{b.group.newTitle}</DialogTitle>
-          <DialogDescription>{`Pick 2–${GROUP_CHAT_MAX_MEMBERS} bots. Local memberships sync through each Bot profile; cross-machine members stay scoped to this room.`}</DialogDescription>
+          <DialogDescription>{b.group.pickMembers(limit)}</DialogDescription>
         </DialogHeader>
         {/* TODO(bot-mode-types): this search box never takes focus when the dialog
             opens — SearchField accepts no `autoFocus` prop and forwards no extra
@@ -1251,6 +1252,11 @@ export function CreateGroupChatDialog({ open, roster, onClose, onCreated }: Crea
           placeholder={b.group.searchToAddPlaceholder}
           value={query}
         />
+        {atCap ? (
+          <p className="m-0 text-xs text-(--ui-text-tertiary)" role="status">
+            {b.group.memberLimitReached(limit)}
+          </p>
+        ) : null}
         {selected.length ? (
           <div className="flex flex-wrap gap-1">
             {selected.map(bot => (

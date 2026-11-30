@@ -11,7 +11,6 @@ import { AskDirective } from '@/components/assistant-ui/ask-directive'
 import { InlinePreviewDirective } from '@/components/assistant-ui/inline-preview-directive'
 import { IdleMount } from '@/components/idle-mount'
 import { OnboardingChatDirective } from '@/components/onboarding-chat/directive'
-import { $layoutEditMode, toggleLayoutEditMode } from '@/components/pane-shell/edit-mode'
 import { allPaneIds } from '@/components/pane-shell/tree/model'
 import { LayoutTreeRoot } from '@/components/pane-shell/tree/renderer'
 import {
@@ -44,7 +43,6 @@ import { discoverRuntimePlugins } from '@/contrib/runtime-loader'
 import { LocalizedTabTitle, translateNow } from '@/i18n'
 import { NEW_SESSION_TITLE, sessionTitle as storedSessionTitle } from '@/lib/chat-runtime'
 import { Download, FileText, LayoutDashboard, PanelBottom, PanelTop, Upload, Users, Zap } from '@/lib/icons'
-import { type KeybindContribution, KEYBINDS_AREA } from '@/lib/keybinds/actions'
 import { isOnboardingEnabled } from '@/lib/onboarding-enabled'
 import { TRANSCRIPT_DIRECTIVE_AREA, type TranscriptDirectiveContribution } from '@/lib/transcript-directives'
 import { setYoloEnabled } from '@/lib/yolo-session'
@@ -55,7 +53,6 @@ import { $connectionsRegistry } from '@/store/connection-registry-state'
 import { startHeartbeatWatch } from '@/store/heartbeat'
 import { $interfaceMode, $showsAdvancedChrome, setInterfaceMode, setModeContext } from '@/store/interface-mode'
 import {
-  $fileBrowserOpen,
   $sidebarOpen,
   FILE_BROWSER_DEFAULT_WIDTH,
   FILE_BROWSER_MAX_WIDTH,
@@ -63,8 +60,6 @@ import {
   fileBrowserSide,
   setFileBrowserOpen,
   setSidebarOpen,
-  SIDEBAR_DEFAULT_WIDTH,
-  SIDEBAR_MAX_WIDTH,
   sidebarSide
 } from '@/store/layout'
 import { dispatchNativeNotification } from '@/store/native-notifications'
@@ -96,7 +91,7 @@ import { $statusbarVisible } from '@/store/statusbar-prefs'
 import { isBrowserWindow, isHudWindow } from '@/store/windows'
 
 import { AgentPanel } from '../agent-panel'
-import { AGENT_PANEL_ID, startAgentPanelRoomWatch } from '../agent-panel/open'
+import { $agentPanelOpen, AGENT_PANEL_ID, closeAgentPanel, startAgentPanelRoomWatch } from '../agent-panel/open'
 import { BrowserPopoutShell } from '../chat/browser-popout-shell'
 import type { SessionDragPayload } from '../chat/composer/inline-refs'
 import { watchPreviewTiles } from '../chat/preview-tile'
@@ -119,7 +114,7 @@ import { $workspaceIsPage, WORKSPACE_PAGE_HEADER_AREA } from '../routes'
 
 import { BASIC_TREE, DEFAULT_TREE, registerLayoutPresets, TERMINAL_DOCK } from './layout-presets'
 import { bindLayoutSides } from './layout-sides'
-import { FilesPane, LogsPane, ReviewPaneContent } from './panes'
+import { LogsPane, ReviewPaneContent } from './panes'
 import { ContribWiring, WiredPane } from './wiring'
 import { WorkspacePageHeaderHostContext } from './workspace-page-header'
 
@@ -190,31 +185,6 @@ const workspaceTabDrag = (event: ReactPointerEvent<HTMLElement>, onTap: () => vo
 
 registry.registerMany([
   {
-    id: 'sessions',
-    area: 'panes',
-    // String fallback only (menus, drag ghosts); the tab itself renders
-    // `tabTitle` below so the strip follows `display.language` once it loads.
-    title: translateNow('sidebar.sessions'),
-    // Collapsible: leaves the grid on narrow viewports (edge overlay instead).
-    // dock: where a RE-ADOPTED pane lands (healed from a stale dismissal) —
-    // its default-ish spot beside main, not a random same-placement stack.
-    data: {
-      placement: 'left',
-      collapsible: true,
-      dock: { pane: 'workspace', pos: 'left' },
-      revealAliases: ['chat-sidebar'],
-      // Standing chrome: no close gestures at all — the tab is shown/hidden
-      // (zone menu Show/Hide rows + the auto-registered ⌘K toggle below).
-      hideOnly: true,
-      tabTitle: () => <LocalizedTabTitle select={t => t.sidebar.sessions} />,
-      tabTitleText: () => translateNow('sidebar.sessions'),
-      width: `${SIDEBAR_DEFAULT_WIDTH}px`,
-      minWidth: `${SIDEBAR_DEFAULT_WIDTH}px`,
-      maxWidth: `${SIDEBAR_MAX_WIDTH}px`
-    },
-    render: () => <WiredPane part="sidebar" />
-  },
-  {
     id: 'workspace',
     area: 'panes',
     // Live-retitled to the loaded session by syncWorkspaceTitle below.
@@ -231,7 +201,7 @@ registry.registerMany([
   {
     id: 'terminal',
     area: 'panes',
-    // Register-time sample; the tab renders `tabTitle` (see sessions).
+    // Register-time sample; the tab renders `tabTitle` so it follows the locale.
     title: translateNow('sidebar.terminal'),
     // height sizes the fixed track (a single-pane zone declaring a height is a
     // fixed track — the preset weight is moot): a short deck, not a third of
@@ -250,24 +220,6 @@ registry.registerMany([
       tabTitleText: () => translateNow('sidebar.terminal')
     },
     render: () => <WiredPane part="terminal" />
-  },
-  {
-    id: 'files',
-    area: 'panes',
-    title: translateNow('sidebar.files'),
-    // dock: re-adoption target after a stale dismissal (see sessions).
-    data: {
-      placement: 'right',
-      collapsible: true,
-      dock: { pane: 'workspace', pos: 'right' },
-      revealAliases: ['file-browser'],
-      width: FILE_BROWSER_DEFAULT_WIDTH,
-      minWidth: FILE_BROWSER_MIN_WIDTH,
-      maxWidth: FILE_BROWSER_MAX_WIDTH,
-      tabTitle: () => <LocalizedTabTitle select={t => t.sidebar.files} />,
-      tabTitleText: () => translateNow('sidebar.files')
-    },
-    render: () => idle(<FilesPane />)
   },
   {
     id: 'review',
@@ -323,28 +275,6 @@ registry.registerMany([
   // Titlebar center stays empty on purpose: session title lives in tabs +
   // sidebar; place/cwd lives in the sidebar project tree. Center is drag
   // chrome (plugins can still contribute to titleBar.center if needed).
-  // Layout edit mode registers through the SAME declarative surfaces plugins
-  // use: a rebindable keybind (collision-checked in the panel) + a ⌘K row
-  // whose hotkey hint tracks the live binding.
-  {
-    id: 'layout.editMode',
-    area: KEYBINDS_AREA,
-    data: {
-      id: 'layout.editMode',
-      label: 'Toggle layout edit mode',
-      defaults: ['mod+shift+\\'],
-      run: toggleLayoutEditMode
-    } satisfies KeybindContribution
-  },
-  paletteToggle({
-    id: 'layout.editMode',
-    label: 'Toggle layout edit mode',
-    action: 'layout.editMode',
-    icon: LayoutDashboard,
-    keywords: ['layout', 'zones', 'panes', 'edit', 'rearrange'],
-    get: () => $layoutEditMode.get(),
-    set: enabled => $layoutEditMode.set(enabled)
-  }),
   // The agent's write -> see loop: rescan <scout home>/desktop-plugins
   // without relaunching (same-id reloads dispose the previous incarnation).
   {
@@ -617,12 +547,8 @@ const $hasWorkspace = computed($currentCwd, cwd => Boolean(cwd.trim()))
 // writes the store too. Without the opener the boolean went stale the moment
 // anything but the toggle showed the pane — the divergence this whole change
 // is about.
-bindPaneVisibility(
-  'files',
-  computed([$hasWorkspace, $fileBrowserOpen], (workspace, open) => workspace && open),
-  () => setFileBrowserOpen(false),
-  () => setFileBrowserOpen(true)
-)
+// The agent panel: on screen only while open (no rail when closed).
+bindPaneVisibility(AGENT_PANEL_ID, $agentPanelOpen, closeAgentPanel, () => $agentPanelOpen.set(true))
 // ⌘G — the review sidebar appears/disappears (and comes to the front).
 bindPaneVisibility(
   'review',

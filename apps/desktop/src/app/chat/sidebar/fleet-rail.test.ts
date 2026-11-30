@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { DesktopAgentRoster, DesktopRegistryConnection } from '@/global'
 
-import { buildRestGroups, countRestAgents } from './fleet-rail'
+import { buildRestGroups } from './fleet-rail'
 
 const connections: DesktopRegistryConnection[] = [
   { id: 'pandora', kind: 'remote', label: 'Pandora', url: 'https://pandora.example' },
@@ -131,12 +131,5 @@ describe('buildRestGroups', () => {
     const groups = buildRestGroups({ activeConnectionId: 'local', connections: [...connections, twin], roster })
 
     expect(groups.map(group => group.connectionId)).toEqual(['pandora', 'vps'])
-  })
-
-  it('counts every at-rest square for the condensed threshold', () => {
-    const groups = buildRestGroups({ activeConnectionId: 'pandora', connections, roster })
-
-    // local: default + omer; vps: default
-    expect(countRestAgents(groups)).toBe(3)
   })
 })

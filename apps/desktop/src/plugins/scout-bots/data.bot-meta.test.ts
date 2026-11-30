@@ -40,6 +40,7 @@ vi.mock('@scout/plugin-sdk', async () => {
     atom,
     forgetSessionUnread: vi.fn(),
     host: hostMock,
+    isBackfilledFacePng: () => false,
     queryClient: { invalidateQueries: vi.fn() },
     useQuery: vi.fn(),
     useValue: vi.fn()
@@ -48,9 +49,6 @@ vi.mock('@scout/plugin-sdk', async () => {
 
 vi.mock('./shared', () => ({ getPluginCtx: () => ({ storage: storageMock }), ID: 'scout-bots' }))
 
-// profile-ops pulls in the roster surfaces for delete/duplicate; the overlay
-// under test needs none of them.
-vi.mock('./avatar-image', () => ({ isBackfilledFacePng: () => false }))
 vi.mock('./canonical-chat', () => ({ ensureBotMetadata: vi.fn() }))
 
 /** Every `host.request` recorded, with the params frozen at call time. */

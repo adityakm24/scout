@@ -1,12 +1,14 @@
 import { CameraView, useCameraPermissions } from 'expo-camera'
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
 
 import { type Pairing, pairingFromDeepLink, parsePairingLink } from './pairing'
-import { colors } from './theme'
+import { type ShellColors, useShellColors } from './theme'
 
 /** First run: connect this phone to a Scout by scanning its pairing QR (or pasting the link). */
 export function PairScreen({ onPaired }: { onPaired: (pairing: Pairing) => void }) {
+  const colors = useShellColors()
+  const styles = useMemo(() => pairStyles(colors), [colors])
   const [permission, requestPermission] = useCameraPermissions()
   const [link, setLink] = useState('')
   const [error, setError] = useState('')
@@ -66,10 +68,11 @@ export function PairScreen({ onPaired }: { onPaired: (pairing: Pairing) => void 
   )
 }
 
-const styles = StyleSheet.create({
+function pairStyles(colors: ShellColors) {
+  return StyleSheet.create({
   body: { color: colors.textSecondary, fontSize: 15, textAlign: 'center' },
   button: { backgroundColor: colors.accent, borderRadius: 999, paddingHorizontal: 20, paddingVertical: 12 },
-  buttonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
+  buttonText: { color: colors.accentInk, fontSize: 16, fontWeight: '600' },
   camera: {
     alignItems: 'center',
     aspectRatio: 1,
@@ -92,3 +95,4 @@ const styles = StyleSheet.create({
   screen: { alignItems: 'center', flex: 1, gap: 16, justifyContent: 'center', padding: 24 },
   title: { color: colors.text, fontSize: 28, fontWeight: '700' }
 })
+}

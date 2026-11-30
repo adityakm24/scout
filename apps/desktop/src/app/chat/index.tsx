@@ -117,7 +117,6 @@ interface ChatViewProps extends Omit<React.ComponentProps<'div'>, 'onSubmit'> {
   onThreadMessagesChange: (messages: readonly ThreadMessage[]) => void
   onEdit: (message: AppendMessage) => Promise<void>
   onReload: (parentId: string | null) => Promise<void>
-  onRestoreToMessage?: (messageId: string, target?: { text?: string; userOrdinal?: number | null }) => Promise<void>
   onRetryResume: (sessionId: string) => void
   onDismissError?: (messageId: string) => void
 }
@@ -501,7 +500,6 @@ const ChatViewContent = memo(function ChatViewContent({
   onThreadMessagesChange,
   onEdit,
   onReload,
-  onRestoreToMessage,
   onRetryResume,
   onDismissError
 }: ChatViewProps) {
@@ -846,7 +844,6 @@ const ChatViewContent = memo(function ChatViewContent({
               onBranchInNewChat={onBranchInNewChat}
               onCancel={haltRun}
               onDismissError={onDismissError}
-              onRestoreToMessage={onRestoreToMessage}
               scrollProfile={modelOptionsProfile || activeGatewayProfile}
               sessionId={activeSessionId}
               sessionKey={threadKey}

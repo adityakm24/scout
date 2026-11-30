@@ -1,4 +1,4 @@
-import type { ChatActions, SidebarActions } from './types'
+import type { ChatActions } from './types'
 
 /**
  * Surfaces receive one stable `actions` object whose fields are mutated by the
@@ -9,8 +9,7 @@ import type { ChatActions, SidebarActions } from './types'
  *
  * OPTIONAL handlers must stay optional. Several children gate on a handler's
  * *presence*, not just call it — `onDismissError` renders the dismiss button
- * only when it exists (assistant-message.tsx), `onRestoreToMessage` gates the
- * restore-confirm flow (thread/index.tsx). An unconditional arrow wrapper is
+ * only when it exists (assistant-message.tsx). An unconditional arrow wrapper is
  * always truthy, which would render a dead dismiss button.
  * So wrap an optional field only when it is currently present, and re-read the
  * latest value inside the wrapper for the stale-closure fix.
@@ -44,27 +43,11 @@ export function latestChatActions(actions: ChatActions): ChatActions {
     onPickImages: (...args) => actions.onPickImages(...args),
     onReload: (...args) => actions.onReload(...args),
     onRemoveAttachment: (...args) => actions.onRemoveAttachment(...args),
-    onRestoreToMessage: latestOptional(() => actions.onRestoreToMessage),
     onRetryResume: (...args) => actions.onRetryResume(...args),
     onSteer: (...args) => actions.onSteer(...args),
     onSteerHidden: latestOptional(() => actions.onSteerHidden),
     onSubmit: (...args) => actions.onSubmit(...args),
     onThreadMessagesChange: (...args) => actions.onThreadMessagesChange(...args),
     onToggleSelectedPin: (...args) => actions.onToggleSelectedPin(...args),
-  }
-}
-
-export function latestSidebarActions(actions: SidebarActions): SidebarActions {
-  return {
-    onArchiveSession: (...args) => actions.onArchiveSession(...args),
-    onBranchSession: (...args) => actions.onBranchSession(...args),
-    onDeleteSession: (...args) => actions.onDeleteSession(...args),
-    onLoadMoreMessaging: latestOptional(() => actions.onLoadMoreMessaging),
-    onLoadMoreSessions: (...args) => actions.onLoadMoreSessions(...args),
-    onRetrySessions: (...args) => actions.onRetrySessions(...args),
-    onNavigate: (...args) => actions.onNavigate(...args),
-    onNewSessionInWorkspace: (...args) => actions.onNewSessionInWorkspace(...args),
-    onNewSessionSplit: (...args) => actions.onNewSessionSplit(...args),
-    onResumeSession: (...args) => actions.onResumeSession(...args)
   }
 }

@@ -7,8 +7,7 @@ import {
   $layoutTree,
   $narrowViewport,
   paneRootSide,
-  revealTreePane,
-  setTreeGroupMinimized
+  revealTreePane
 } from '@/components/pane-shell/tree/store'
 import { IS_PHONE } from '@/platform/phone'
 
@@ -16,6 +15,11 @@ import { IS_PHONE } from '@/platform/phone'
 export const AGENT_PANEL_ID = 'agent'
 
 export const $phoneAgentPanelOpen = atom(false)
+
+/** Desktop: the panel exists on screen only while open. Closed, it leaves the layout entirely (no
+ *  rail) — it opens from the bot's name in the chat header or the titlebar toggle. Bound to the
+ *  tree in app/contrib/controller.tsx. */
+export const $agentPanelOpen = atom(false)
 
 /** Show the agent panel: un-collapse its side, restore its zone and front its tab. On a narrow
  *  window the side panes are unmounted and shown by the edge overlay instead, which opens on the
@@ -34,6 +38,7 @@ export function openAgentPanel() {
     return
   }
 
+  $agentPanelOpen.set(true)
   revealTreePane(AGENT_PANEL_ID)
 }
 
@@ -44,12 +49,14 @@ export function agentPanelShown(): boolean {
   const side = paneRootSide(AGENT_PANEL_ID)
 
   return Boolean(
-    group && !group.minimized && group.active === AGENT_PANEL_ID && !(side && $collapsedTreeSides.get().has(side))
+    $agentPanelOpen.get() &&
+    group &&
+    !group.minimized && group.active === AGENT_PANEL_ID && !(side && $collapsedTreeSides.get().has(side))
   )
 }
 
-/** Fold the agent panel back to its rail (its close button); on a narrow window, dismiss the
- *  edge overlay that shows it instead. */
+/** Close the agent panel (its close button): it leaves the layout. On a narrow window, dismiss
+ *  the edge overlay that shows it instead. */
 export function closeAgentPanel() {
   const tree = $layoutTree.get()
 
@@ -66,14 +73,10 @@ export function closeAgentPanel() {
     return
   }
 
-  const group = tree ? findGroupOfPane(tree, AGENT_PANEL_ID) : null
-
-  if (group) {
-    setTreeGroupMinimized(group.id, true)
-  }
+  $agentPanelOpen.set(false)
 }
 
-/** The titlebar's right-panel button: open the agent panel, or fold it back to its rail.
+/** The titlebar's right-panel button: open the agent panel, or close it.
  *  False when the layout has no agent panel (a preset dropped it), so the caller falls back. */
 export function toggleAgentPanel(): boolean {
   const tree = $layoutTree.get()
@@ -102,7 +105,7 @@ function chatWidth(): number {
 let roomWatchStarted = false
 
 /** Keep the chat usable on a narrow window: when the agent panel leaves the chat less than
- *  MIN_CHAT_PX, fold the panel to its rail. Checked at launch (a panel restored open into a small
+ *  MIN_CHAT_PX, close the panel. Checked at launch (a panel restored open into a small
  *  window) and as the window shrinks, never when the user opens the panel themselves. */
 export function startAgentPanelRoomWatch() {
   // On a phone the panel is a full screen sheet over the chat (app/phone/phone.css), never beside it.

@@ -189,3 +189,28 @@ describe('setGroupMembership (per-Bot Manage groups)', () => {
     expect(seatedNames(room)).toEqual(['programmer', 'reviewer'])
   })
 })
+
+describe('group seat cap', () => {
+  it('refuses to seat a bot past the backend limit through either membership door', async () => {
+    const room = await loadRoom()
+    seedCore(room)
+    room.data.$groupMemberLimit.set(room.data.normalizeGroupMemberLimit(2))
+
+    await expect(room.members.setGroupMembership(planner, 'Core', true)).rejects.toThrow(/2 bots/)
+    await expect(room.members.setGroupChatMembers('Core', [programmer, planner, reviewer])).rejects.toThrow(/2 bots/)
+    expect(room.data.$botMeta.get().planner?.groups ?? []).not.toContain('Core')
+    expect(seatedNames(room)).toEqual(['programmer', 'reviewer'])
+
+    // Leaving a full room is always allowed.
+    await room.members.setGroupMembership(reviewer, 'Core', false)
+    expect(seatedNames(room)).toEqual(['programmer'])
+  })
+
+  it('takes the limit the backend reports, clamped to what the room engines can seat', async () => {
+    const room = await loadRoom()
+
+    expect(room.data.normalizeGroupMemberLimit(undefined)).toBe(room.data.GROUP_MEMBER_LIMIT_DEFAULT)
+    expect(room.data.normalizeGroupMemberLimit(99)).toBe(room.data.GROUP_MEMBER_CEILING)
+    expect(room.data.normalizeGroupMemberLimit(1)).toBe(2)
+  })
+})

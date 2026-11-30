@@ -54,7 +54,6 @@ import {
   finalizeUserInterruptedMessages,
   planEdit,
   planReload,
-  planRestore,
   rebindSurvivorRowIds,
   runRewindSubmit,
   type SurvivorUserRowIds
@@ -583,50 +582,6 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
     [applySurvivorRowIds, copy.regenerateFailed, readState, submitRewind, update]
   )
 
-  const restoreToMessage = useCallback(
-    async (messageId: string, target?: { text?: string; userOrdinal?: number | null }) => {
-      const sessionId = runtimeIdRef.current
-      const messages = readMessages()
-      const plan = planRestore(messages, messageId, target)
-
-      clearSessionTodos(sessionId)
-      resetSessionBackground(sessionId)
-      clearPreviewArtifacts(sessionId)
-
-      const interruptFirst = shouldInterruptBeforeRewind({
-        busy: readState()?.busy ?? false,
-        sessionId
-      })
-
-      update(state => applyRewindOptimistic(state, plan.sourceIndex))
-
-      try {
-        applySurvivorRowIds(
-          await submitRewind(
-            plan.text,
-            plan.truncateOrdinal,
-            interruptFirst,
-            plan.truncateMessageId,
-            plan.truncateRowId,
-            plan.sourceText,
-            durableRowIdsForRebind(messages)
-          )
-        )
-      } catch (err) {
-        update(state => ({
-          ...state,
-          busy: false,
-          awaitingResponse: false,
-          turnLive: false,
-          turnStartedAt: null,
-          messages
-        }))
-        throw err
-      }
-    },
-    [applySurvivorRowIds, readMessages, readState, submitRewind, update]
-  )
-
   const editMessage = useCallback(
     async (edited: AppendMessage) => {
       const messages = readMessages()
@@ -697,7 +652,6 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
       handleThreadMessagesChange,
       injectHiddenPrompt,
       reloadFromMessage,
-      restoreToMessage,
       steerPrompt,
       submitText
     }),
@@ -708,7 +662,6 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
       handleThreadMessagesChange,
       injectHiddenPrompt,
       reloadFromMessage,
-      restoreToMessage,
       steerPrompt,
       submitText
     ]

@@ -7,7 +7,6 @@ import { BackgroundResumeNotice, CenteredThreadSpinner } from '@/components/assi
 import { SystemMessage } from '@/components/assistant-ui/thread/system-message'
 import { ThreadTimeline } from '@/components/assistant-ui/thread/timeline'
 import { useTranscriptWindow } from '@/components/assistant-ui/thread/transcript-window'
-import { type RestoreMessageTarget } from '@/components/assistant-ui/thread/types'
 import { UserEditComposer } from '@/components/assistant-ui/thread/user-edit-composer'
 import { UserMessage } from '@/components/assistant-ui/thread/user-message'
 import { Intro, type IntroProps } from '@/components/chat/intro'
@@ -43,7 +42,6 @@ interface ThreadProps {
   onBranchInNewChat?: (messageId: string) => void
   onCancel?: () => Promise<void> | void
   onDismissError?: (messageId: string) => void
-  onRestoreToMessage?: (messageId: string, target?: RestoreMessageTarget) => Promise<void> | void
   sessionId?: string | null
   sessionKey?: string | null
   scrollProfile?: string
@@ -65,7 +63,6 @@ export const Thread = memo(function Thread({
   onBranchInNewChat,
   onCancel,
   onDismissError,
-  onRestoreToMessage,
   sessionId = null,
   scrollProfile,
   sessionKey
@@ -78,31 +75,7 @@ export const Thread = memo(function Thread({
     onBranchInNewChat = undefined
     onCancel = undefined
     onDismissError = undefined
-    onRestoreToMessage = undefined
   }
-
-  const [restoreConfirmTarget, setRestoreConfirmTarget] = useState<
-    (RestoreMessageTarget & { messageId: string }) | null
-  >(null)
-
-  const closeRestoreConfirm = useCallback(() => setRestoreConfirmTarget(null), [])
-
-  const confirmRestore = useCallback(() => {
-    if (!restoreConfirmTarget || !onRestoreToMessage) {
-      throw new Error('Restore is unavailable for this message.')
-    }
-
-    const { messageId, text, userOrdinal } = restoreConfirmTarget
-
-    closeRestoreConfirm()
-    void Promise.resolve(onRestoreToMessage(messageId, { text, userOrdinal })).catch((error: unknown) => {
-      notifyError(error, 'Restore failed')
-    })
-  }, [closeRestoreConfirm, onRestoreToMessage, restoreConfirmTarget])
-
-  const requestRestoreConfirm = useCallback((messageId: string, target: RestoreMessageTarget) => {
-    setRestoreConfirmTarget({ messageId, ...target })
-  }, [])
 
   // The values in this map are component *types*: when their identity
   // changes, React unmounts and remounts every visible message — async
@@ -112,7 +85,7 @@ export const Thread = memo(function Thread({
   // can't be trusted to keep callback identities stable (see #38333), so
   // route the callbacks through a ref instead of listing them as memo
   // deps. Only their definedness stays a dep — it gates UI (the user
-  // Stop button, the restore-confirm affordance). Assigned during render
+  // Stop button). Assigned during render
   // (the useStoreSelector pattern) so the ref never lags a render.
   //
   // cwd / gateway / sessionId stay OUT of the memo deps for the same
@@ -121,8 +94,8 @@ export const Thread = memo(function Thread({
   // transcript — thousands of renders of a thread that was about to be
   // replaced, all of it before the resume RPC had even been sent. They
   // reach the edit composer through ThreadEditContext instead (see above).
-  const callbacksRef = useRef({ onBranchInNewChat, onCancel, onDismissError, onRestoreToMessage })
-  callbacksRef.current = { onBranchInNewChat, onCancel, onDismissError, onRestoreToMessage }
+  const callbacksRef = useRef({ onBranchInNewChat, onCancel, onDismissError })
+  callbacksRef.current = { onBranchInNewChat, onCancel, onDismissError }
 
   // Only changes identity when one of the three values does, so Thread
   // re-renders for unrelated reasons never re-render the composer.
@@ -131,7 +104,6 @@ export const Thread = memo(function Thread({
   const hasBranchInNewChat = Boolean(onBranchInNewChat)
   const hasCancel = Boolean(onCancel)
   const hasDismissError = Boolean(onDismissError)
-  const hasRestoreToMessage = Boolean(onRestoreToMessage)
 
   const messageComponents = useMemo(
     () => ({
@@ -150,13 +122,10 @@ export const Thread = memo(function Thread({
         return <UserEditComposer cwd={editCwd} gateway={editGateway} sessionId={editSessionId} />
       },
       UserMessage: () => (
-        <UserMessage
-          onCancel={hasCancel ? () => callbacksRef.current.onCancel?.() : undefined}
-          onRequestRestoreConfirm={hasRestoreToMessage ? requestRestoreConfirm : undefined}
-        />
+        <UserMessage onCancel={hasCancel ? () => callbacksRef.current.onCancel?.() : undefined} />
       )
     }),
-    [hasBranchInNewChat, hasCancel, hasDismissError, hasRestoreToMessage, requestRestoreConfirm]
+    [hasBranchInNewChat, hasCancel, hasDismissError]
   )
 
   // Core's splash belongs to a fresh draft; a session that exists but has
@@ -192,15 +161,6 @@ export const Thread = memo(function Thread({
         />
         {loading === 'session' && <CenteredThreadSpinner />}
         <ThreadTimeline />
-        <ConfirmDialog
-          confirmLabel={copy.restoreConfirm}
-          description={copy.restoreBody}
-          destructive
-          onClose={closeRestoreConfirm}
-          onConfirm={confirmRestore}
-          open={Boolean(restoreConfirmTarget)}
-          title={copy.restoreTitle}
-        />
       </div>
     </ThreadEditContext.Provider>
   )

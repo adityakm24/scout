@@ -23,6 +23,7 @@ import { useEnvCredentials } from './env-credentials'
 import { FallbackModelsField } from './fallback-models-field'
 
 const MODEL_PROVIDER_OPTIONS = [
+  { slug: 'anthropic', label: 'Anthropic' },
   { slug: 'nebius-token-factory', label: 'Nebius' },
   { slug: 'nvidia', label: 'NVIDIA NIM' },
   { slug: 'mistral', label: 'Mistral' },
@@ -39,6 +40,11 @@ function providerChoice(provider: string): string {
 
 /** Known dev defaults — pre-fill when switching provider; config.yaml wins when it matches. */
 const PROVIDER_HINTS: Record<string, { apiKeyEnv: string; model: string }> = {
+  // Sonnet is the everyday default: fast and capable; switch to Opus for the hardest work.
+  anthropic: {
+    apiKeyEnv: 'ANTHROPIC_API_KEY',
+    model: 'claude-sonnet-5-5'
+  },
   'nebius-token-factory': {
     apiKeyEnv: 'NEBIUS_API_KEY',
     model: 'nvidia/Nemotron-3_5-Lightning'

@@ -3,7 +3,7 @@
 // for branched/tiled chats, where nested branching isn't supported). That
 // left a visibly clickable button that silently did nothing. The fix makes
 // AssistantMessage's action bar hide the button entirely when no handler is
-// supplied, matching how onDismissError/onRestoreToMessage already behave.
+// supplied, matching how onDismissError already behaves.
 import { AssistantRuntimeProvider, type ThreadMessage, useExternalStoreRuntime } from '@assistant-ui/react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router'

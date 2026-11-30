@@ -1,15 +1,19 @@
 import { useStore } from '@nanostores/react'
-import { type ChangeEvent, type KeyboardEvent, useRef, useState } from 'react'
+import { type ChangeEvent, type KeyboardEvent, useMemo, useRef, useState } from 'react'
 
 import { AgentAvatar } from '@/components/chat/agent-avatar'
 import { Codicon } from '@/components/ui/codicon'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
+import { useContributions } from '@/contrib'
+import { ContribBoundary, ContribRender } from '@/contrib/react/boundary'
 import { useI18n } from '@/i18n'
+import { AGENT_APPEARANCE_AREA, type AgentAppearanceContribution } from '@/lib/agent-appearance'
 import { AVATAR_MAX_BYTES, avatarDataUrl } from '@/lib/avatar-file'
 import { cn } from '@/lib/utils'
 import { $agentIdentity, agentDisplayName, changeAgentAvatar, renameAgent } from '@/store/agent-identity'
 import { notify, notifyError } from '@/store/notifications'
+import { $activeGatewayProfile } from '@/store/profile'
 import { $gatewayState } from '@/store/session'
 
 /** Photo, name and connection state at the top of the agent panel. Both edits save at once. */
@@ -22,6 +26,19 @@ export function IdentityCard() {
   const [draft, setDraft] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
   const name = agentDisplayName(identity)
+  const profile = useStore($activeGatewayProfile)
+
+  // The character and colour belong to whoever draws them (Bot Mode); the first editor registered wins.
+  const appearanceEditor = useContributions(AGENT_APPEARANCE_AREA)[0] as
+    | { data?: AgentAppearanceContribution; id: string }
+    | undefined
+
+  const [appearanceOpen, setAppearanceOpen] = useState(false)
+
+  const renderAppearance = useMemo(
+    () => () => appearanceEditor?.data?.render({ onClose: () => setAppearanceOpen(false), profile }) ?? null,
+    [appearanceEditor, profile]
+  )
 
   const commitName = () => {
     setEditing(false)
@@ -83,6 +100,9 @@ export function IdentityCard() {
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="center">
+            {appearanceEditor?.data && (
+              <DropdownMenuItem onSelect={() => setAppearanceOpen(true)}>{copy.editAppearance}</DropdownMenuItem>
+            )}
             <DropdownMenuItem onSelect={() => fileRef.current?.click()}>{copy.changePhoto}</DropdownMenuItem>
             {identity.avatar && (
               <DropdownMenuItem
@@ -93,6 +113,11 @@ export function IdentityCard() {
             )}
           </DropdownMenuContent>
         </DropdownMenu>
+        {appearanceOpen && appearanceEditor && (
+          <ContribBoundary id={appearanceEditor.id}>
+            <ContribRender render={renderAppearance} />
+          </ContribBoundary>
+        )}
         <input
           accept="image/png,image/jpeg,image/webp"
           className="hidden"

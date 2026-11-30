@@ -135,14 +135,14 @@ describe('ProfilesView', () => {
 
     await renderProfilesView()
 
-    const missing = /No SOUL\.md file exists for this profile/
+    const missing = /This agent has no instructions yet/
     expect(screen.getByText(missing)).toBeTruthy()
     fireEvent.change(screen.getByLabelText('SOUL.md'), { target: { value: '# My instructions' } })
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Save SOUL.md' })))
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Save instructions' })))
     expect(screen.getByText('Read-only profile')).toBeTruthy()
     expect(screen.getByText(missing)).toBeTruthy()
 
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Save SOUL.md' })))
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Save instructions' })))
     expect(updateProfileSoul).toHaveBeenLastCalledWith('default', '# My instructions')
     expect(screen.queryByText(missing)).toBeNull()
 

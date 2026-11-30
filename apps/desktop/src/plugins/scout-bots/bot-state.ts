@@ -53,6 +53,9 @@ export const $botsPaneVisible = atom(false)
  *  identity preference. */
 export const $openBotChat = atom<{ key: string; openedRegistryId: string; openedSessionId?: string } | null>(null)
 export { $pendingBotOpen } from './shared'
+/** A create dialog asked for from outside the roster (the phone's compose menu). The mounted
+ *  roster opens it and clears the request, so a request is answered once. */
+export const $rosterCreateRequest = atom<'bot' | 'group' | null>(null)
 /** A session owns the main workspace. The roster highlight and the Cronjobs
  *  lifecycle both key off this rather than reading host.state conditionally
  *  from render. */

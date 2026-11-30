@@ -6,33 +6,9 @@
  * and the row decides only how it reads.
  */
 
-import {
-  cn,
-  coarseElapsed,
-  Codicon,
-  ContextMenu,
-  ContextMenuCheckboxItem,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuSub,
-  ContextMenuSubContent,
-  ContextMenuSubTrigger,
-  ContextMenuTrigger,
-  GlyphSpinner,
-  haptic,
-  host,
-  queryClient,
-  RowButton,
-  SessionStatusDot,
-  SidebarRowLead,
-  Tip,
-  useI18n,
-  useValue
-} from '@scout/plugin-sdk'
+import { cn, coarseElapsed, Codicon, ContextMenu, ContextMenuCheckboxItem, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger, GlyphSpinner, haptic, host, isBackfilledFacePng, queryClient, RowButton, Tip, useI18n, useValue } from '@scout/plugin-sdk'
 
 import { avatarColor, botAppearance, BotFace } from './avatar'
-import { isBackfilledFacePng } from './avatar-image'
 import {
   $botChatFocused,
   $focusedBotOwner,
@@ -41,6 +17,7 @@ import {
   focusedRosterOwner,
   saveSelectedRosterBot
 } from './bot-state'
+import { BotStatusBadge, botStatusLabel, useBotStatus } from './bot-status'
 import { ensureBotMetadata } from './canonical-chat'
 import {
   $botAttention,
@@ -64,6 +41,7 @@ import { $activeGroupMemberKeys } from './group-presence'
 import { fallbackSelectionAfterHide, isBotHidden, isBotPinned } from './hidden-bots'
 import { useBots } from './i18n'
 import { displayName, stripPreviewMarkdown } from './labels'
+import { usePhoneRoster } from './phone-roster'
 import { duplicateBot } from './profile-ops'
 import { botRecentSession, openBotRecentSession } from './recent-session'
 import { openRosterBot } from './roster-actions'
@@ -92,6 +70,33 @@ import {
 
 // ── bot row ──────────────────────────────────────────────────────────────────
 
+/** A row on the phone's home list reads at iOS list size (Messages: 52pt photo, 17pt name, 15pt
+ *  preview); the desktop rail keeps its compact one. Same row, same data, two densities. */
+function rowSizes(phone: boolean) {
+  return phone
+    ? {
+        age: 'text-[0.9375rem] text-(--ui-text-tertiary)',
+        avatar: 52,
+        badge: 'origin-bottom-right scale-125 ring-(--ui-editor-surface-background,var(--background))',
+        details: 'text-[0.9375rem] leading-snug',
+        preview: 'line-clamp-2',
+        // A phone list has no resting selection (the chat it opened covers it); a press shows.
+        marksSelection: false,
+        row: 'gap-3 rounded-xl px-2 py-2.5 active:bg-(--chrome-action-hover)',
+        title: 'text-[1.0625rem] font-semibold'
+      }
+    : {
+        age: 'text-[0.6875rem] text-(--ui-text-quaternary)',
+        avatar: 40,
+        badge: undefined,
+        details: 'text-xs',
+        preview: 'truncate',
+        marksSelection: true,
+        row: 'gap-2.5 rounded-md px-2 py-2',
+        title: 'text-[0.8125rem] font-medium'
+      }
+}
+
 /** Row age in the sidebar's compact form ("now", "52m", "3h", "18d").
  *  Deliberately the same `coarseElapsed` + suffix pair the session rows
  *  directly above use, so the two lists in one rail don't disagree about how
@@ -116,6 +121,8 @@ interface BotRowProps {
 export function BotRow({ bot, onDelete, onEdit, onGroup, onNewSection, showHandle }: BotRowProps) {
   const { t } = useI18n()
   const b = useBots()
+  const phone = usePhoneRoster()
+  const size = rowSizes(Boolean(phone))
   const focusedOwner = focusedRosterOwner(useValue($focusedBotOwner))
   const selectedRosterKey = useValue($selectedRosterKey)
   const pendingOpenKey = useValue($pendingBotOpen)?.key
@@ -188,6 +195,8 @@ export function BotRow({ bot, onDelete, onEdit, onGroup, onNewSection, showHandl
   // profile's most recent (but unrelated) activity. Liveness checks above
   // keep last_session semantics: any recent activity means the bot is alive.
   const { fromBot } = previewKind(previewSession?.preview)
+  const status = useBotStatus(canonicalSessionId, Boolean(attention))
+  const statusLine = status === 'idle' || status === 'unread' ? '' : botStatusLabel(status, b.roster)
 
   // DM previews read like DMs: strip the delivery prefix, keep the message.
   const displayPreview = stripPreviewMarkdown(
@@ -196,7 +205,7 @@ export function BotRow({ bot, onDelete, onEdit, onGroup, onNewSection, showHandl
 
   const handle = botHandle(bot.name, bot)
   const gatewayLabel = bot.connectionLabel || (bot.connectionId === 'local' ? b.bot.thisDevice : '')
-  const showDetailsRow = Boolean(showHandle || displayPreview || fromBot)
+  const showDetailsRow = Boolean(showHandle || displayPreview || fromBot || statusLine)
 
   const rowTooltip = [displayName(bot, meta), `@${handle}`, gatewayLabel, sourceStatus.label]
     .filter(Boolean)
@@ -227,7 +236,13 @@ export function BotRow({ bot, onDelete, onEdit, onGroup, onNewSection, showHandl
 
   // Rows and Active Now share the exact-owner open path; only that path may
   // activate a source and resolve the canonical Bot Chat.
-  const open = () => void openRosterBot(bot)
+  // A phone leaves its list for the chat once the chat is actually there.
+  const open = () =>
+    void openRosterBot(bot).then(opened => {
+      if (opened) {
+        phone?.onOpened()
+      }
+    })
 
   // DRAG lives on the row button itself: it already takes pointer events, so
   // the click that opens the bot and the drag that files it are one element's
@@ -243,14 +258,16 @@ export function BotRow({ bot, onDelete, onEdit, onGroup, onNewSection, showHandl
       aria-busy={isOpening || undefined}
       aria-label={rowTooltip}
       className={cn(
-        'flex w-full min-w-0 max-w-full items-center gap-2.5 overflow-hidden rounded-md px-2 py-2 text-left transition-colors',
+        'flex w-full min-w-0 max-w-full items-center overflow-hidden text-left transition-colors',
+        size.row,
         'hover:bg-(--chrome-action-hover)',
-        isActive && 'bg-(--ui-row-active-background)',
+        isActive && size.marksSelection && 'bg-(--ui-row-active-background)',
         // The row being dragged fades in place; the browser's drag image is
         // the row itself, so the ghost under the pointer is the full row.
         dragging && 'opacity-40'
       )}
       data-roster-key={rosterKey}
+      data-selected={(size.marksSelection && isActive) || undefined}
       draggable
       onClick={open}
       onDragEnd={() => $draggingBot.set(null)}
@@ -261,24 +278,22 @@ export function BotRow({ bot, onDelete, onEdit, onGroup, onNewSection, showHandl
       }}
       onPointerEnter={warm}
     >
-      <div className={cn('shrink-0', !sourceStatus.available && 'grayscale opacity-60')}>
+      <div className={cn('relative shrink-0', !sourceStatus.available && 'grayscale opacity-60')}>
         <BotFace
           color={avatarColor(color, bot.name)}
           image={photo ? image : null}
           mood={botMood}
           name={bot.name}
           shape={shape}
-          size={34}
+          size={size.avatar}
         />
+        <BotStatusBadge className={size.badge} status={status} />
       </div>
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
             {/* The session row's own lead cell, so a bot's name sits on the
                 same left edge as every session name above it in the rail. */}
-            <SidebarRowLead>
-              <SessionStatusDot storedSessionId={canonicalSessionId} />
-            </SidebarRowLead>
             {pinned ? (
               <Tip label={b.roster.pinned}>
                 <Codicon className="shrink-0 text-[0.6875rem] text-(--ui-text-quaternary)" name="pinned" />
@@ -290,35 +305,36 @@ export function BotRow({ bot, onDelete, onEdit, onGroup, onNewSection, showHandl
               </Tip>
             ) : null}
             <Tip label={rowTooltip}>
-              <span className="min-w-0 truncate text-[0.8125rem] font-medium">{displayName(bot, meta)}</span>
+              <span className={cn('min-w-0 truncate', size.title)}>{displayName(bot, meta)}</span>
             </Tip>
           </div>
-          {attention ? (
-            <Tip label={botAttentionHint(attention.reason)}>
-              <Codicon
-                aria-label={b.roster.needsAttention}
-                className="shrink-0 text-[0.6875rem] text-amber-600 dark:text-amber-300"
-                name="warning"
-              />
-            </Tip>
-          ) : null}
           {isOpening ? (
             <GlyphSpinner ariaLabel={b.bot.openingChat} className="shrink-0 text-xs text-(--ui-text-secondary)" />
           ) : null}
-          {rowAgeTs ? (
-            <span className="shrink-0 text-[0.6875rem] text-(--ui-text-quaternary)">
-              {rowAge(rowAgeTs * 1000, t.sidebar.row)}
-            </span>
-          ) : null}
+          {rowAgeTs ? <span className={cn('shrink-0', size.age)}>{rowAge(rowAgeTs * 1000, t.sidebar.row)}</span> : null}
         </div>
         {showDetailsRow ? (
-          <div className="flex min-w-0 items-center gap-1.5 text-xs text-(--ui-text-tertiary)">
+          <div className={cn('flex min-w-0 items-center gap-1.5 text-(--ui-text-tertiary)', size.details)}>
             {showHandle ? (
               <span className="shrink-0 font-mono text-[0.6875rem] text-(--ui-text-quaternary)">{`@${handle}`}</span>
             ) : null}
             {showHandle && displayPreview ? <span className="shrink-0 text-(--ui-text-quaternary)">·</span> : null}
-            {displayPreview ? (
-              <span className={cn('min-w-0 truncate', fromBot && 'italic')}>{displayPreview}</span>
+            {statusLine ? (
+              // A live status replaces the preview, like "Waiting for you" in Grok Bot's list.
+              <Tip label={status === 'blocked' && attention ? botAttentionHint(attention.reason) : statusLine}>
+                <span
+                  className={cn(
+                    'min-w-0 truncate font-medium',
+                    status === 'waiting' && 'text-amber-600 dark:text-amber-300',
+                    status === 'blocked' && 'text-red-600 dark:text-red-400',
+                    status === 'working' && 'text-(--ui-accent)'
+                  )}
+                >
+                  {statusLine}
+                </span>
+              </Tip>
+            ) : displayPreview ? (
+              <span className={cn('min-w-0', size.preview, fromBot && 'italic')}>{displayPreview}</span>
             ) : null}
           </div>
         ) : null}
@@ -511,8 +527,10 @@ interface GroupRowProps {
 export function GroupRow({ active, group, members, needsYou, onOpen, onDisband, onNewSection }: GroupRowProps) {
   const { t } = useI18n()
   const b = useBots()
+  const size = rowSizes(Boolean(usePhoneRoster()))
   const rooms = useValue($groupChats)
   const sections = useValue($botSections)
+  const allMeta = useValue($botMeta)
   const currentSectionId = groupChatSectionId(group, rooms)
 
   const room = rooms[group] || {
@@ -547,11 +565,14 @@ export function GroupRow({ active, group, members, needsYou, onOpen, onDisband, 
     <RowButton
       aria-label={`${group}, ${b.group.memberCount(members.length)}, ${availabilityLabel}`}
       className={cn(
-        'flex w-full min-w-0 max-w-full items-center gap-2.5 overflow-hidden rounded-md px-2 py-2 text-left transition-colors',
+        'flex w-full min-w-0 max-w-full items-center overflow-hidden text-left transition-colors',
+        size.row,
         'hover:bg-(--chrome-action-hover)',
-        active && 'bg-(--ui-row-active-background)',
+        active && size.marksSelection && 'bg-(--ui-row-active-background)',
         dragging && 'opacity-40'
       )}
+      data-roster-group={group}
+      data-selected={(size.marksSelection && active) || undefined}
       draggable
       onClick={() => {
         haptic('tap')
@@ -564,24 +585,43 @@ export function GroupRow({ active, group, members, needsYou, onOpen, onDisband, 
         $draggingBot.set(dragKey)
       }}
     >
-      <div className="relative flex w-[34px] shrink-0 items-center justify-center">
+      <div
+        className="relative flex shrink-0 items-center justify-center"
+        style={{ height: size.avatar, width: size.avatar }}
+      >
         {room.image ? (
           <img
             alt=""
-            className={cn(
-              'size-8 rounded-md object-cover ring-1 ring-(--ui-stroke-tertiary)',
-              availableMembers === 0 && 'grayscale opacity-60'
-            )}
+            className={cn('size-full rounded-full object-cover', availableMembers === 0 && 'grayscale opacity-60')}
             src={room.image}
           />
         ) : (
+          // Like a Messages group: two members' faces, one tucked behind the other.
           <span
             className={cn(
-              'flex size-8 items-center justify-center rounded-md bg-(--chrome-action-hover) text-(--ui-text-tertiary)',
-              availableMembers === 0 && 'opacity-60'
+              'relative size-full rounded-full bg-(--ui-bg-secondary)',
+              availableMembers === 0 && 'grayscale opacity-60'
             )}
           >
-            <Codicon name="organization" />
+            {members.slice(0, 2).map((member, index) => {
+              const look = botAppearance(member.name, botRosterMeta(member, allMeta))
+              const photo = look.image && !isBackfilledFacePng(look.image) ? look.image : null
+
+              return (
+                <span
+                  className={cn('absolute', index === 0 ? 'top-0.5 left-0.5' : 'right-0.5 bottom-0.5')}
+                  key={`${member.connectionId || ''}:${member.name}`}
+                >
+                  <BotFace
+                    color={avatarColor(look.color, member.name)}
+                    image={photo}
+                    name={member.name}
+                    shape={look.shape}
+                    size={Math.round(size.avatar * (members.length > 1 ? 0.55 : 0.75))}
+                  />
+                </span>
+              )
+            })}
           </span>
         )}
         {members.length > 0 && availableMembers < members.length ? (
@@ -597,7 +637,7 @@ export function GroupRow({ active, group, members, needsYou, onOpen, onDisband, 
       </div>
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline justify-between gap-2">
-          <span className="min-w-0 flex-1 truncate text-[0.8125rem] font-medium">{group}</span>
+          <span className={cn('min-w-0 flex-1 truncate', size.title)}>{group}</span>
           {room.pinned ? (
             <Tip label={b.roster.pinned}>
               <Codicon className="shrink-0 text-[0.6875rem] text-(--ui-text-quaternary)" name="pinned" />
@@ -608,13 +648,9 @@ export function GroupRow({ active, group, members, needsYou, onOpen, onDisband, 
               <Codicon aria-label={b.roster.needsInput} className="shrink-0 text-(--ui-accent)" name="question" />
             </Tip>
           ) : null}
-          {lastAt ? (
-            <span className="shrink-0 text-[0.6875rem] text-(--ui-text-quaternary)">
-              {rowAge(lastAt, t.sidebar.row)}
-            </span>
-          ) : null}
+          {lastAt ? <span className={cn('shrink-0', size.age)}>{rowAge(lastAt, t.sidebar.row)}</span> : null}
         </div>
-        <div className="min-w-0 truncate text-xs text-(--ui-text-tertiary)">{preview}</div>
+        <div className={cn('min-w-0 text-(--ui-text-tertiary)', size.preview, size.details)}>{preview}</div>
       </div>
     </RowButton>
   )

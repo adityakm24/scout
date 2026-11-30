@@ -22,8 +22,10 @@ const { blobatarSvgMock } = vi.hoisted(() => ({ blobatarSvgMock: vi.fn() }))
 
 vi.mock('@scout/plugin-sdk', async () => {
   const { atom } = await import('nanostores')
+  const pixel = await import('@/components/pixel-bot')
 
   return {
+    ...pixel,
     atom,
     blobatarSvg: (seed: string, opts: unknown) => blobatarSvgMock(seed, opts) as string,
     createBudgetedLoop: undefined,
@@ -153,8 +155,10 @@ describe('an SDK that predates blobatarSvg', () => {
     vi.resetModules()
     vi.doMock('@scout/plugin-sdk', async () => {
       const { atom } = await import('nanostores')
+      const pixel = await import('@/components/pixel-bot')
 
       return {
+        ...pixel,
         atom,
         blobatarSvg: undefined,
         createBudgetedLoop: undefined,
@@ -171,5 +175,30 @@ describe('an SDK that predates blobatarSvg', () => {
     const { container } = render(<BotFace color="#38bdf8" name="agent" shape="blobatar" size={32} />)
 
     expect(container.querySelector('svg[data-hb-math]')?.getAttribute('data-hb-shape')).toBe(defaultShapeFor('agent'))
+  })
+})
+
+describe('default bot looks', () => {
+  it('dresses an uncustomized bot as a pixel character and keeps a customized pick', async () => {
+    const { botAppearance } = await import('./avatar')
+
+    // Auto-seeded meta from older versions (a stored blob shape, no `custom`) no longer sticks.
+    const plain = botAppearance('nova', { shape: 'blobatar', color: '#123456' })
+    expect(plain.shape).toBe('pixel')
+    expect(plain.color).toBe(botAppearance('nova', null).color)
+
+    const picked = botAppearance('nova', { custom: true, shape: 'squircle', color: '#123456' })
+    expect([picked.shape, picked.color]).toEqual(['squircle', '#123456'])
+  })
+
+  it('draws the primary bot as the same cat whether or not its look was saved as "any character"', async () => {
+    const { botAppearance } = await import('./avatar')
+
+    const untouched = botAppearance('default', null)
+    const savedGeneric = botAppearance('default', { custom: true, shape: 'pixel' })
+    expect(savedGeneric.shape).toBe(untouched.shape)
+    expect(savedGeneric.color).toBe(untouched.color)
+    // An explicit character pick on the primary bot is still honoured.
+    expect(botAppearance('default', { custom: true, shape: 'pixel:robot' }).shape).toBe('pixel:robot')
   })
 })

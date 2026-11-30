@@ -106,7 +106,7 @@ export const CodingStatusRow = memo(function CodingStatusRow({
   }
 
   // useKeybinds now handles the ⌘⇧B hotkey globally, through
-  // openWorktreeDialog. One dialog is mounted in the sidebar, so N mounted
+  // openWorktreeDialog. One dialog is mounted app-wide, so N mounted
   // rails can no longer each open their own copy. The menu items below only
   // publish the intent. They pin the repo of THIS rail, so the kebab of a tile
   // targets the worktree of that tile.

@@ -6,6 +6,7 @@
 @import './motion.css';
 @import './surfaces.css';
 @import './scout-skin.css';
+@import './daybreak-skin.css';
 
 /* Titlebar clusters: 24×24 hit targets, 13.9px glyphs. codicon.css is
    unlayered (`font: 16px/1`); Tailwind utilities in @layer lose that fight. */
@@ -90,10 +91,6 @@
   [data-slot='code-card'][data-streaming='true'] {
   animation-play-state: paused !important;
 }
-
-/* Sidebar sections: tall viewports give each its own scroller; compact ones
-   (this variant) flatten everything into one shared scroll. See ChatSidebar. */
-@custom-variant compact (@media (max-height: 768px));
 
 /* JetBrains Mono — bundled terminal font (Apache-2.0) so bold/italic share the
    regular face's metrics instead of squeezing against a system fallback. */
@@ -900,6 +897,14 @@
 
 [data-ref='broadcast'] {
   --ref-color: color-mix(in srgb, var(--foreground) 70%, var(--ui-accent));
+}
+
+/* On a filled "sent" bubble (group rooms, and the skins that paint your messages solid) a tinted
+   reference vanishes into the fill: it takes the bubble's own ink and stands out by weight. */
+[data-from='you'] :is(.ref, [data-ref]),
+:root:is([data-scout-theme='daybreak'], [data-scout-theme='spaceshipresearch']) .composer-human-message :is(.ref, [data-ref]) {
+  --ref-color: currentColor;
+  font-weight: 650;
 }
 
 .ref {

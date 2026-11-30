@@ -123,6 +123,8 @@ export function stripPreviewMarkdown(text: unknown) {
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/(\*\*|__)(.*?)\1/g, '$2')
+    // A preview cut mid-span leaves its opener unpaired ("**What I ca"): drop the stray marker.
+    .replace(/\*\*/g, '')
     .replace(/(^|\s)[*_](\S(?:.*?\S)?)[*_](?=\s|$|[.,;:!?])/g, '$1$2')
     .replace(/~~(.*?)~~/g, '$1')
     .replace(/^\s{0,3}#{1,6}\s+/gm, '')

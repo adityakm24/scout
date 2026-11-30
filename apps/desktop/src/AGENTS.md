@@ -81,15 +81,21 @@ UNIQUE(title) index makes that pair a registry of at most one row. Clicking a bo
 five hardening waves (#88690, #90732, #90751, the #91791 revert, #92042) each guarded a new way it
 dangled or was stolen (rows[0] steals, `last_session` adoptions, transient clears, a pin re-anchored
 onto a cron session). A name cannot dangle; legacy `chat` keys in ui_meta are ignored and dropped.
-**Recency must never win** (#91791 → #92042): canonical Bot Chats are unconditionally hidden from the
-Sessions sidebar, so the bot row is the ONLY door — "newest visible session wins" walls the whole
+**Recency must never win** (#91791 → #92042): canonical Bot Chats are unconditionally hidden from
+every session list, so the bot row is the ONLY door — "newest visible session wins" walls the whole
 relationship off behind a row that previews one session and opens another. Side-chats ("New chat
-with this agent") are not plumbing-titled, stay visible in the sidebar, and are never the row's target.
+with this agent") are not plumbing-titled, stay visible in session lists, and are never the row's target.
+
+**On a phone the roster is the home list.** Core's phone shell (`app/phone/`) lists whatever
+registers on `PHONE_HOME_AREA`; Bot Mode registers the same `BotsPane` (its `phone` variant: the
+phone's search field and compose menu replace the toolbar), so a phone row opens through the same
+`openRosterBot` path and a group chat through the same `openWorkspace` tab (the phone shell shows
+the active plugin workspace in place of the chat). Never give the phone its own bot list.
 
 Reviewer corollaries: no per-bot session browser (removed in #90732; don't add it back). Reject any
 stored session-id pointer as canonical identity — including "as a fallback tier" or "for
 verification". Reject anything consulting recency/visibility/"where the user left off" for the row's
-target; such reports are about side-chats and the fix belongs in the Sessions sidebar hide-sweep.
+target; such reports are about side-chats and the fix belongs in the hide-sweep (`session-sweep.ts`).
 The gateway reports the registry row as `canonical_session` on `profiles.list` (resolved server-side
 by title); roster preview, activity signals, and the `/new`→`/compact` guard all read it, so preview
 identity and click identity are the same row by construction. Contract tests:

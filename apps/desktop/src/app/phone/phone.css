@@ -230,6 +230,38 @@
   color: var(--theme-primary);
 }
 
+/* Whose chat it is, centred between Back and the pencil (the home's chatHeader: a bot's face and
+   name). When the home claims the chat, core's own identity header gives way but keeps its box,
+   so the thread's clearance below it does not change. */
+.phone-chat-title {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 0.25rem);
+  left: 50%;
+  translate: -50% 0;
+  display: flex;
+  justify-content: center;
+  max-width: calc(100% - 9rem);
+}
+
+.phone-chat-title:empty {
+  display: none;
+}
+
+:root[data-phone]:has(.phone-chat-title:not(:empty)) [data-slot='agent-identity-header'] > button {
+  visibility: hidden;
+}
+
+/* A plugin workspace (a group chat) is the whole screen: its own header clears the notch, its
+   composer the home bar (the keyboard covers the home bar while it is up). */
+:root[data-phone] [data-phone-plugin-workspace] {
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+:root[data-phone][data-phone-keyboard] [data-phone-plugin-workspace] {
+  padding-bottom: 0;
+}
+
 /* ── Chats ──────────────────────────────────────────────────────────────── */
 
 .phone-chats {
@@ -386,6 +418,20 @@
   text-align: center;
 }
 
+/* "Needs you" on the home list reads at the list's size, not the desktop rail's. */
+:root[data-phone] [data-slot='needs-you-inbox'] {
+  margin-inline: 0.75rem;
+  padding: 0.625rem;
+}
+
+:root[data-phone] [data-slot='needs-you-inbox'] h3 {
+  font-size: 0.875rem;
+}
+
+:root[data-phone] [data-slot='needs-you-inbox'] button > span {
+  font-size: 0.9375rem;
+}
+
 /* The panel's own pane gives its width back: the sheet floats over the chat instead. */
 :root[data-phone] [data-tree-group]:has([data-slot='agent-panel']):not(:has([data-chat-surface])) {
   flex: 0 0 0 !important;
@@ -514,7 +560,10 @@
   padding-bottom: 0.75rem !important;
 }
 
-:root[data-phone][data-phone-settings='list'] [data-overlay-split][data-searching] [data-overlay-rail] :is(nav, [data-overlay-profile]) {
+:root[data-phone][data-phone-settings='list']
+  [data-overlay-split][data-searching]
+  [data-overlay-rail]
+  :is(nav, [data-overlay-profile]) {
   display: none !important;
 }
 
@@ -787,7 +836,8 @@
   line-height: 1.4;
 }
 
-:root[data-phone] :is([data-slot='dropdown-menu-content'], [data-slot='dropdown-menu-sub-content'], [data-slot='select-content']) {
+:root[data-phone]
+  :is([data-slot='dropdown-menu-content'], [data-slot='dropdown-menu-sub-content'], [data-slot='select-content']) {
   min-width: 13rem;
   padding: 0.375rem;
   border-radius: 1rem;

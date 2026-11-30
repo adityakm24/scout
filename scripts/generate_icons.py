@@ -6,9 +6,8 @@ Usage (from repo root):
     node scripts/generate-icons.mjs --check   # verify structure
 
 Sources of truth — two axes, composed per target:
-  Mark (vector):      assets/scout-mark.svg — the agent's face: the tile is the violet face and
-                      the mark is its eyes, drawn on the 1024 tile. Paths by id: `eye-left`,
-                      `eye-right`, `glint-left`, `glint-right`.
+  Mark (vector):      assets/scout-mark.svg — Scout's pixel cat, cream on the violet tile, drawn on
+                      the 1024 tile. Paths by id, one per colour layer: see MARK_LAYERS.
 
   Backgrounds (per platform surface, light/dark) give the tile geometry:
                       assets/backgrounds/squircle-light.svg   full-bleed rounded tile
@@ -16,7 +15,7 @@ Sources of truth — two axes, composed per target:
                       assets/backgrounds/squircle-mac-light.svg   mac HIG grid
                       assets/backgrounds/squircle-mac-dark.svg    mac HIG grid
 
-  The tile is the violet face (a touch deeper for the dark appearance) and the eyes sit on it. The
+  The tile is violet (a touch deeper for the dark appearance) and the cat sits on it. The
   master SVGs (assets/icon-master.svg
   light, assets/icon-master-dark.svg dark) are GENERATED artifacts. macOS icns targets render from
   an in-memory master that puts the tile on Apple's 824x824 (r=185.4) grid, centered in 1024 with
@@ -24,7 +23,7 @@ Sources of truth — two axes, composed per target:
 
 Desktop build identity comes from SCOUT_PAYLOAD_TAG / SCOUT_BUILD_COMMIT:
 Canary uses yellow/dark-yellow tiles. Commit builds use red/dark-red and a seven-character SHA
-badge. The eyes and tile geometry do not change. Only apps/desktop outputs use this identity. Website, bootstrap,
+badge. The cat and tile geometry do not change. Only apps/desktop outputs use this identity. Website, bootstrap,
 dashboard, and the shared master SVGs retain the default brand.
 
 GENERATED OUTPUTS ARE COMMITTED. Regular builds and installs consume them and
@@ -62,6 +61,12 @@ Outputs (30 files):
   apps/bootstrap-installer/src-tauri/icons/icon.icns       16..1024
   apps/bootstrap-installer/public/scout-mark.png   256x256 tile (light)
   web/public/favicon.ico                          16,32,48
+  mobile/assets/icon.png                          1024x1024 full-bleed square, opaque (iOS masks it)
+  mobile/assets/splash-icon.png                   1024x1024 squircle tile on transparency
+  mobile/assets/favicon.png                       1024x1024 squircle tile
+  mobile/assets/android-icon-foreground.png       1024x1024 cat in the adaptive-icon safe zone
+  mobile/assets/android-icon-background.png       512x512 violet tile
+  mobile/assets/android-icon-monochrome.png       432x432 cat silhouette (themed icons)
 """
 
 from __future__ import annotations
@@ -95,12 +100,17 @@ _CANARY_TAG_RE = re.compile(
 # The spaceshipresearch dark background (#0d1117) — fixed dark tile/background everywhere.
 DARK_HEX = "#0d1117"
 DARK_RGB = (13, 17, 23)
-# The face (tile) gradient, top-left -> bottom-right, per appearance: the avatar violet #8b5cf6
-# with a soft light from the top-left. Eyes and their glints are the same in both.
+# The tile gradient, top-left -> bottom-right, per appearance: the avatar violet #8b5cf6 with a
+# soft light from the top-left. The cat is the same in both.
 TILE_STOPS = {"light": ("#9d74ff", "#7a49ec"), "dark": ("#8a5ef6", "#6233d4")}
-EYE, GLINT = "#150e25", "#ece9f3"
-EYE_PATHS = ("eye-left", "eye-right")
-GLINT_PATHS = ("glint-left", "glint-right")
+# The cat's colour layers, painted in order: (path id in assets/scout-mark.svg, fill).
+MARK_LAYERS = (
+    ("cat-body", "#f7f3ff"),
+    ("cat-light", "#ffffff"),
+    ("cat-shade", "#d8d4e4"),
+    ("cat-mouth", "#3c3648"),
+    ("cat-eyes", "#1a1230"),
+)
 MARK_SIZE = 1024.0
 
 # Target sizes for --check's structural verification: relpath -> (format, size)
@@ -122,6 +132,12 @@ CHECK_SIZES: dict[str, tuple[str, tuple[int, int]]] = {
     "apps/bootstrap-installer/src-tauri/icons/128x128.png": ("PNG", (128, 128)),
     "apps/bootstrap-installer/src-tauri/icons/128x128@2x.png": ("PNG", (256, 256)),
     "apps/bootstrap-installer/public/scout-mark.png": ("PNG", (256, 256)),
+    "mobile/assets/icon.png": ("PNG", (1024, 1024)),
+    "mobile/assets/splash-icon.png": ("PNG", (1024, 1024)),
+    "mobile/assets/favicon.png": ("PNG", (1024, 1024)),
+    "mobile/assets/android-icon-foreground.png": ("PNG", (1024, 1024)),
+    "mobile/assets/android-icon-background.png": ("PNG", (512, 512)),
+    "mobile/assets/android-icon-monochrome.png": ("PNG", (432, 432)),
 }
 
 # (relpath, kind, arg)
@@ -154,7 +170,20 @@ TARGETS: list[tuple[str, str, object]] = [
     ("apps/bootstrap-installer/src-tauri/icons/icon.icns", "icns", None),
     ("apps/bootstrap-installer/public/scout-mark.png", "png", 256),
     ("web/public/favicon.ico", "ico", [16, 32, 48]),
+    # The phone app (mobile/, Expo): iOS draws its own rounded mask over a full square; Android's
+    # adaptive icon stacks the cat (foreground) on the tile (background) and crops both.
+    ("mobile/assets/icon.png", "png_full", 1024),
+    ("mobile/assets/splash-icon.png", "png", 1024),
+    ("mobile/assets/favicon.png", "png", 1024),
+    ("mobile/assets/android-icon-foreground.png", "android_fg", 1024),
+    ("mobile/assets/android-icon-background.png", "android_bg", 512),
+    ("mobile/assets/android-icon-monochrome.png", "android_mono", 432),
 ]
+
+# Android's adaptive icon shows a 72dp window of its 108dp layers and may crop that to a circle of
+# 66dp (61% of the layer). The cat spans 624 of the mark's 1024, so at 0.7 its square bounds
+# (43% of the layer) keep their diagonal inside that circle.
+ANDROID_MARK_SCALE = 0.7
 
 # ─── mark art ───────────────────────────────────────────────────────────────
 
@@ -177,7 +206,7 @@ class IconArt:
 
 
 def mark_path(art: IconArt, name: str) -> str:
-    """The `d` of one mark path (an eye or a glint) from assets/scout-mark.svg."""
+    """The `d` of one mark layer path from assets/scout-mark.svg."""
     if not art.paths:
         src = art.mark.read_text(encoding="utf-8-sig")
         art.paths = {m.group(1): " ".join(m.group(2).split())
@@ -246,16 +275,16 @@ def commit_layer(commit: str, bg: str) -> str:
     )
 
 
-def eyes(art: IconArt) -> str:
-    """The face's eyes and glints, in mark (1024 tile) coordinates."""
-    return "".join([f'<path fill="{EYE}" d="{mark_path(art, name)}"/>' for name in EYE_PATHS]
-                   + [f'<path fill="{GLINT}" d="{mark_path(art, name)}"/>' for name in GLINT_PATHS])
+def mark(art: IconArt) -> str:
+    """The pixel cat's layers, in mark (1024 tile) coordinates. Square cells: crisp at every size."""
+    return "".join(f'<path fill="{fill}" shape-rendering="crispEdges" d="{mark_path(art, name)}"/>'
+                   for name, fill in MARK_LAYERS)
 
 
 def compose_svg(art: IconArt, appearance: str, bg: str) -> str:
-    """Full svg text: the face tile + its eyes, in the background's native coordinate space (resvg
+    """Full svg text: the tile + the cat, in the background's native coordinate space (resvg
     scales to whatever output size is requested, so the composition is size-agnostic). A build
-    flavor replaces the face gradient with its flat colour; the eyes never change."""
+    flavor replaces the tile gradient with its flat colour; the cat never changes."""
     inner, w, h = background_inner(art, bg)
     background = ET.fromstring(f"<g>{inner}</g>")
     tile = background.find("{http://www.w3.org/2000/svg}rect")
@@ -273,7 +302,7 @@ def compose_svg(art: IconArt, appearance: str, bg: str) -> str:
         f"  <defs>{defs}</defs>\n"
         f"  {tile_svg}\n"
         f"{badge}"
-        f'  <g transform="translate({x} {y}) scale({size / MARK_SIZE})">{eyes(art)}</g>\n'
+        f'  <g transform="translate({x} {y}) scale({size / MARK_SIZE})">{mark(art)}</g>\n'
         "</svg>\n"
     )
 
@@ -317,8 +346,32 @@ def save_png(img: Image.Image, buf: io.BytesIO) -> None:
         img.save(buf, "PNG", optimize=True)
 
 
+def mobile_svg(art: IconArt, *, tile: bool, mark_scale: float | None, mono: bool = False) -> str:
+    """A square for the phone app: the violet tile edge to edge (no rounding — the OS masks it)
+    and/or the cat, scaled about the centre. `mono` draws the cat as one white silhouette with its
+    eyes and mouth cut out, the alpha-only shape Android tints for themed icons."""
+    defs = gradient("face", TILE_STOPS["light"], 0, 0, MARK_SIZE) if tile else ""
+    body = f'<rect width="{MARK_SIZE}" height="{MARK_SIZE}" fill="url(#face)"/>' if tile else ""
+    if mark_scale:
+        offset = MARK_SIZE * (1 - mark_scale) / 2
+        if mono:
+            holes = "".join(f'<path fill="#000000" shape-rendering="crispEdges" d="{mark_path(art, name)}"/>'
+                            for name in ("cat-mouth", "cat-eyes"))
+            shape = "".join(f'<path fill="#ffffff" shape-rendering="crispEdges" d="{mark_path(art, name)}"/>'
+                            for name in ("cat-body", "cat-light", "cat-shade"))
+            defs += (f'<mask id="holes" maskUnits="userSpaceOnUse" x="0" y="0" width="{MARK_SIZE}" '
+                     f'height="{MARK_SIZE}"><rect width="{MARK_SIZE}" height="{MARK_SIZE}" fill="#ffffff"/>'
+                     f"{holes}</mask>")
+            cat = f'<g mask="url(#holes)">{shape}</g>'
+        else:
+            cat = mark(art)
+        body += f'<g transform="translate({offset} {offset}) scale({mark_scale})">{cat}</g>'
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {MARK_SIZE} {MARK_SIZE}">'
+            f"<defs>{defs}</defs>{body}</svg>")
+
+
 def build_logo_image(art: IconArt, dark: bool = False) -> Image.Image:
-    """1772x1799 wordmark: the face alone on transparency, centered — the same violet face on
+    """1772x1799 wordmark: the violet tile and its cat alone on transparency, centered — the same on
     light and dark navbars (`dark` picks the dark-appearance violet)."""
     W, H = 1772, 1799
     stops = TILE_STOPS["dark" if dark else "light"]
@@ -327,7 +380,7 @@ def build_logo_image(art: IconArt, dark: bool = False) -> Image.Image:
         f"  <defs>{gradient('face', stops, 0, 0, MARK_SIZE)}</defs>\n"
         f'  <svg x="0" y="0" width="{W}" height="{H}" viewBox="0 0 {MARK_SIZE} {MARK_SIZE}" '
         f'preserveAspectRatio="xMidYMid meet">'
-        f'<rect width="{MARK_SIZE}" height="{MARK_SIZE}" rx="245" fill="url(#face)"/>{eyes(art)}</svg>\n'
+        f'<rect width="{MARK_SIZE}" height="{MARK_SIZE}" rx="245" fill="url(#face)"/>{mark(art)}</svg>\n'
         "</svg>\n"
     )
     return render_svg(svg, (W, H))
@@ -377,6 +430,14 @@ def target_bytes(art: IconArt, kind: str, arg: object) -> bytes:
         canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         paste_centered(canvas, render(art.master_dark, 100))
         canvas.save(buf, "PNG")
+    elif kind == "png_full":
+        render_svg(mobile_svg(art, tile=True, mark_scale=1.0), arg).convert("RGB").save(buf, "PNG", optimize=True)
+    elif kind == "android_fg":
+        save_png(render_svg(mobile_svg(art, tile=False, mark_scale=ANDROID_MARK_SCALE), arg), buf)
+    elif kind == "android_bg":
+        render_svg(mobile_svg(art, tile=True, mark_scale=None), arg).convert("RGB").save(buf, "PNG", optimize=True)
+    elif kind == "android_mono":
+        save_png(render_svg(mobile_svg(art, tile=False, mark_scale=ANDROID_MARK_SCALE, mono=True), arg), buf)
     elif kind == "logo":
         build_logo_image(art, dark=False).save(buf, "PNG")
     elif kind == "logo_dark":

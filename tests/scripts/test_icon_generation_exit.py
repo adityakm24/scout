@@ -91,9 +91,9 @@ def test_write_status_includes_every_target(tmp_path, monkeypatch, capsys, failu
 @pytest.mark.parametrize("platform", ["", "mac-"])
 @pytest.mark.parametrize("appearance", ["light", "dark"])
 @pytest.mark.parametrize("colors", [None, ("#f5cc32", "#443808"), ("#e34850", "#4a1117")])
-def test_face_tile_keeps_platform_geometry_with_its_eyes_scaled_onto_it(monkeypatch, platform, appearance, colors):
-    """The tile is the agent's face and keeps each platform's geometry; the 1024 eyes are scaled
-    onto it unchanged in every flavor, and a canary/commit flavor recolours only the face."""
+def test_tile_keeps_platform_geometry_with_the_mark_scaled_onto_it(monkeypatch, platform, appearance, colors):
+    """The tile keeps each platform's geometry; the 1024 mark is scaled onto it unchanged in every
+    flavor, and a canary/commit flavor recolours only the tile."""
     monkeypatch.setitem(sys.modules, "resvg_py", ModuleType("resvg_py"))
     source = Path(__file__).resolve().parents[2]
     spec = importlib.util.spec_from_file_location("icon_geometry_under_test", source / "scripts/generate_icons.py")
@@ -114,7 +114,7 @@ def test_face_tile_keeps_platform_geometry_with_its_eyes_scaled_onto_it(monkeypa
     face = result[-1]
     x, y, width = (float(original.attrib[k]) for k in ("x", "y", "width"))
     assert face.get("transform") == f"translate({x} {y}) scale({width / 1024})"
-    assert [p.get("fill") for p in face.findall("svg:path", ns)] == [module.EYE] * 2 + [module.GLINT] * 2
+    assert [p.get("fill") for p in face.findall("svg:path", ns)] == [fill for _, fill in module.MARK_LAYERS]
     if colors:
         assert tile.get("fill") == colors[appearance == "dark"]
     else:

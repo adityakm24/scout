@@ -8,9 +8,8 @@
  * surface.
  */
 
-import { forgetSessionUnread, host, queryClient } from '@scout/plugin-sdk'
+import { forgetSessionUnread, host, isBackfilledFacePng, queryClient } from '@scout/plugin-sdk'
 
-import { isBackfilledFacePng } from './avatar-image'
 import {
   $focusedBotOwner,
   $openBotChat,
@@ -35,7 +34,14 @@ import {
 } from './data'
 import { botConnectionRoute, botRouteKey, requestForBot } from './routing'
 import { getPluginCtx } from './shared'
-import type { RosterRow } from './types'
+import type { BotMeta, RosterRow } from './types'
+
+/** What a face raster was drawn from. An uncustomized bot wears the current default character,
+ *  so its signature names that default — bump it when the default look changes and every
+ *  uncustomized bot's stale raster is redrawn once. */
+function faceSignature(meta: BotMeta | null | undefined) {
+  return meta?.custom ? `custom:${meta.shape ?? ''}|${meta.color ?? ''}` : 'default:pixel-v1'
+}
 
 const avatarFetchInflight = new Set<string>()
 const avatarPushInflight = new Set<string>()
@@ -69,7 +75,8 @@ function pushLocalAvatars(roster: RosterRow[]) {
       continue
     }
 
-    const image = $botMeta.get()[key]?.image
+    const meta = $botMeta.get()[key]
+    const image = meta?.image
 
     if (image && typeof image === 'string' && image.startsWith('data:')) {
       avatarPushInflight.add(key)
@@ -91,32 +98,38 @@ function pushLocalAvatars(roster: RosterRow[]) {
       continue
     }
 
-    // Vector shape/color face: no image exists anywhere — rasterize the
-    // live SVG (tagged data-bot-face) to a PNG and push that, so the
-    // inter-agent notices (core #85855/#85888) can show the real pfp.
-    const svg = document.querySelector('svg[data-bot-face=' + JSON.stringify(bot.name) + ']')
-
-    if (!svg) {
-      continue
-    }
-
-    avatarPushInflight.add(key)
-    rasterizeSvgToPng(svg, 160)
-      .then(png =>
-        png
-          ? requestAssetOnActiveSource(bot, 'profiles.set_asset', {
-              name: bot.name,
-              asset: 'avatar',
-              data: png
-            }).then(() =>
-              queryClient.invalidateQueries({
-                queryKey: ['scout-bots', 'roster']
-              })
-            )
-          : Promise.reject(new Error('rasterize failed'))
-      )
-      .catch(() => avatarPushInflight.delete(key))
+    pushFaceRaster(bot, key, faceSignature(meta))
   }
+}
+
+/** Vector shape/color face: no image exists anywhere — rasterize the live SVG (tagged
+ *  data-bot-face) to a PNG and push that, so the inter-agent notices (core #85855/#85888) and the
+ *  agent panel show the real pfp. */
+function pushFaceRaster(bot: RosterRow, key: string, faceSig: string) {
+  const svg = document.querySelector('svg[data-bot-face=' + JSON.stringify(bot.name) + ']')
+
+  if (!svg || avatarPushInflight.has(key)) {
+    return
+  }
+
+  avatarPushInflight.add(key)
+  rasterizeSvgToPng(svg, 160)
+    .then(png =>
+      png
+        ? requestAssetOnActiveSource(bot, 'profiles.set_asset', {
+            name: bot.name,
+            asset: 'avatar',
+            data: png
+          }).then(() => {
+            void saveBotMeta(bot, { faceSig })
+
+            return queryClient.invalidateQueries({
+              queryKey: ['scout-bots', 'roster']
+            })
+          })
+        : Promise.reject(new Error('rasterize failed'))
+    )
+    .catch(() => avatarPushInflight.delete(key))
 }
 
 /** Serialize an inline SVG and draw it to a canvas -> PNG data URL. */
@@ -197,6 +210,12 @@ export function pullServerAvatars(roster: RosterRow[]) {
           // same raster on every roster tick.
           if (isBackfilledFacePng(res.data) && mine.imageKind !== 'photo' && !mine.pet) {
             avatarFaceOnly.add(key)
+            const faceSig = faceSignature(mine)
+
+            // The raster was drawn from an older face: redraw it from the live one.
+            if (mine.faceSig !== faceSig) {
+              pushFaceRaster(bot, key, faceSig)
+            }
 
             return
           }

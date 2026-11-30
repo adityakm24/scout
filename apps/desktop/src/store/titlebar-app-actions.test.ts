@@ -16,9 +16,12 @@ describe('titlebarAppActionsClusterCounts', () => {
   })
 
   it('releases the space of every tool Simple mode hides, on both sides', () => {
-    // Sidebar toggle + what Simple keeps of the app actions; nothing fixed on the right.
-    expect(titlebarAppActionsClusterCounts('right', 0, 0, 'simple')).toEqual({ left: 1, right: 2 })
-    expect(titlebarAppActionsClusterCounts('left', 0, 0, 'simple')).toEqual({ left: 3, right: 0 })
+    // Sidebar toggle on the left; Simple keeps only Settings of the app actions, and moving the
+    // actions across moves exactly that space with them.
+    const right = titlebarAppActionsClusterCounts('right', 0, 0, 'simple')
+    const left = titlebarAppActionsClusterCounts('left', 0, 0, 'simple')
+    expect(right).toEqual({ left: 1, right: 1 })
+    expect(left).toEqual({ left: right.left + right.right, right: 0 })
   })
 })
 

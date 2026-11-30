@@ -398,7 +398,6 @@ function TileChat({
           onPickImages={onPickImages}
           onReload={actions.reloadFromMessage}
           onRemoveAttachment={onRemoveAttachment}
-          onRestoreToMessage={actions.restoreToMessage}
           onRetryResume={onRetryResume}
           onSteer={actions.steerPrompt}
           onSteerHidden={actions.injectHiddenPrompt}

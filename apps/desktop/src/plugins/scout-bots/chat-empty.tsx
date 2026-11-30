@@ -7,21 +7,21 @@
  * says whose it is.
  */
 
-import { host, useValue, Wordmark } from '@scout/plugin-sdk'
+import { host, isBackfilledFacePng, PixelScene, useValue, Wordmark } from '@scout/plugin-sdk'
 
 import { avatarColor, botAppearance, BotFace } from './avatar'
-import { isBackfilledFacePng } from './avatar-image'
 import { $botMeta, $lastRoster } from './data'
 import { useBots } from './i18n'
 import { displayName } from './labels'
 import { botRosterMeta } from './routing'
 import type { RosterRow } from './types'
 
-const FACE_SIZE = 96
+const FACE_SIZE = 72
+const SCENE_HEIGHT = 168
 const FACE_GAP = 16
-/** What the face costs the stack in height — the offset that puts the name on
+/** What the scene costs the stack in height — the offset that puts the name on
  *  the center line is derived from it, so the two can never drift apart. */
-const FACE_BLOCK = FACE_SIZE + FACE_GAP
+const FACE_BLOCK = SCENE_HEIGHT + FACE_GAP
 
 /** The bot whose canonical chat this session is, if it is one. Matches the
  *  durable registry id or the compression-lineage tip, the same pair the
@@ -91,7 +91,11 @@ export function BotChatEmpty({ sessionId }: { sessionId: string }) {
       style={{ transform: `translateY(-${FACE_BLOCK / 2}px)` }}
     >
       <div className="w-full min-w-0">
-        <div className="flex justify-center" style={{ marginBottom: FACE_GAP }}>
+        {/* The bot stands in its own little landscape: sky, sun or moon, grass. */}
+        <PixelScene
+          className="mx-auto w-full max-w-md shadow-[0_1rem_2.5rem_-1.5rem_rgb(0_0_0/0.35)]"
+          style={{ height: SCENE_HEIGHT, marginBottom: FACE_GAP }}
+        >
           <BotFace
             color={avatarColor(color, bot.name)}
             image={photo ? image : null}
@@ -100,11 +104,26 @@ export function BotChatEmpty({ sessionId }: { sessionId: string }) {
             shape={shape}
             size={FACE_SIZE}
           />
-        </div>
+        </PixelScene>
 
         <Wordmark className="mb-1" text={name} width="calc(80% - 1rem)" />
 
         <p className="m-0 text-center leading-normal tracking-tight">{b.bot.chatEmpty}</p>
+
+        {/* Starter prompts: a tap fills the message box (the user still edits and sends), so a
+            first conversation never starts from a blank field. */}
+        <div className="pointer-events-auto mx-auto mt-4 flex max-w-md flex-wrap justify-center gap-1.5">
+          {[b.bot.starter1, b.bot.starter2, b.bot.starter3, b.bot.starter4].map(starter => (
+            <button
+              className="rounded-full border border-(--ui-stroke-secondary) bg-(--ui-bg-elevated,var(--background)) px-3 py-1.5 text-[0.75rem] text-(--ui-text-secondary) transition-colors hover:border-(--ui-accent) hover:text-foreground"
+              key={starter}
+              onClick={() => void host.composer?.setDraft(sessionId, starter)}
+              type="button"
+            >
+              {starter}
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   )

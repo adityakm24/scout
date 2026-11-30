@@ -56,12 +56,14 @@ export function RosterGroupRowView({
   }
 
   return (
-    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center">
+    // The reorder arrows float over the row's right edge and appear on hover or keyboard focus, so
+    // a resting list reads like Messages: avatar, name, preview — no controls in the way.
+    <div className="group/room relative min-w-0">
       <GroupRow
         {...rowProps}
         needsYou={Boolean(groupNeedsYou[rowProps.group]) || groupHasPendingClarify(groupClarify, rowProps.group)}
       />
-      <div className="flex flex-col">
+      <div className="pointer-events-none absolute top-1/2 right-1 flex -translate-y-1/2 flex-col rounded-md bg-(--ui-bg-elevated,var(--background)) opacity-0 shadow-sm transition-opacity group-hover/room:pointer-events-auto group-hover/room:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
         {([-1, 1] as const).map(delta => (
           <Tip key={delta} label={delta === -1 ? b.sections.moveUp : b.sections.moveDown}>
             <Button

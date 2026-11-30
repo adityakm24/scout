@@ -425,9 +425,13 @@ export function setSessionUnreadRemote(id: string, unread: boolean, profile?: st
   })
 }
 
-export function searchSessions(query: string): Promise<SessionSearchResponse> {
+/** Full-text search over one profile's chats (the active one when `profile` is omitted). Each bot
+ *  is its own profile with its own state.db, so searching every bot means one call per bot. */
+export function searchSessions(query: string, profile?: string): Promise<SessionSearchResponse> {
+  const scope = profile ? `&profile=${encodeURIComponent(profile)}` : ''
+
   return scoutApi<SessionSearchResponse>({
-    path: `/api/sessions/search?q=${encodeURIComponent(query)}`
+    path: `/api/sessions/search?q=${encodeURIComponent(query)}${scope}`
   })
 }
 

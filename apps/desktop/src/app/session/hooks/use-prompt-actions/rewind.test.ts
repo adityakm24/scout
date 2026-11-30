@@ -11,7 +11,6 @@ import {
   finalizeUserInterruptedMessages,
   planEdit,
   planReload,
-  planRestore,
   rebindSurvivorRowIds,
   resolveDurableRowId,
   runRewindSubmit,
@@ -421,16 +420,6 @@ describe('failed-turn-aware ordinal space', () => {
     expect(reload?.truncateOrdinal).toBeUndefined()
     expect(reload?.truncateRowId).toBeUndefined()
     expect(reload?.truncateMessageId).toBeUndefined()
-  })
-
-  it('planRestore degrades a failed turn to a plain resubmit', () => {
-    const messages: ChatMessage[] = [user('u0', 11), assistant('a0', 12), user('u1', undefined), failedAssistant('a1')]
-
-    const plan = planRestore(messages, 'u1')
-
-    expect(plan.truncateOrdinal).toBeUndefined()
-    expect(plan.truncateRowId).toBeUndefined()
-    expect(plan.truncateMessageId).toBeUndefined()
   })
 
   it('rebindSurvivorRowIds skips failed turns — they hold no survivor slot', () => {

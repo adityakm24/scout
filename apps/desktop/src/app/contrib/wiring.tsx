@@ -4,7 +4,7 @@
  * gateway boot -> sessions list -> click-to-resume -> live transcript ->
  * composer send, plus the real terminal.
  *
- * The wired nodes (sidebar / chat routes / terminal) are exposed through
+ * The wired nodes (chat routes / terminal / statusbar) are exposed through
  * context; registered panes render `<WiredPane part="…"/>` to consume them.
  */
 
@@ -54,7 +54,7 @@ import {
   normalizeProfileKey,
   refreshActiveProfile
 } from '@/store/profile'
-import { $newProjectSessionRequest, $startWorkSessionRequest, followActiveSessionCwd } from '@/store/projects'
+import { $startWorkSessionRequest, followActiveSessionCwd } from '@/store/projects'
 import { $backendRestartRequest, $routeRequest } from '@/store/recovery-requests'
 import {
   $activeSessionId,
@@ -78,7 +78,6 @@ import {
   setBusy,
   setMessages
 } from '@/store/session'
-import { $archivedSessions } from '@/store/sidebar-archive'
 import { $titlebarAppActionsSide, titlebarAppActionsClusterCounts } from '@/store/titlebar-app-actions'
 import { isAuxiliaryWindow, isBrowserWindow, isHudWindow } from '@/store/windows'
 import { useSkinCommand } from '@/themes/use-skin-command'
@@ -87,6 +86,7 @@ import type { SessionInfo } from '@/types/scout'
 import { closeWorkspaceTab } from '../chat/close-tab'
 import { requestComposerInsert } from '../chat/composer/focus'
 import { useComposerActions } from '../chat/hooks/use-composer-actions'
+import { WorktreeDialog } from '../chat/worktree/worktree-dialog'
 import { CommandPalette } from '../command-palette'
 import { useGatewayBoot } from '../gateway/hooks/use-gateway-boot'
 import { useGatewayRequest } from '../gateway/hooks/use-gateway-request'
@@ -157,7 +157,7 @@ import { useOnboardingHandoff } from './onboarding-handoff'
 import { useOnboardingKickoff } from './onboarding-kickoff'
 import { $restartPreviewServer, useTitlebarToolContributions } from './panes'
 import { type AmbientGatewayRequest, createSessionRpcDispatcher } from './session-rpc-dispatcher'
-import { ChatRoutesSurface, SidebarSurface, StatusbarSurface, TerminalSurface } from './surfaces'
+import { ChatRoutesSurface, StatusbarSurface, TerminalSurface } from './surfaces'
 import type { WiringActions, WiringApi } from './types'
 
 // Overlay views the controller mounts over the shell — lazy, load on demand.
@@ -364,8 +364,9 @@ export function ContribWiring({ children }: { children: ReactNode }) {
     [dispatchSessionRpc]
   )
 
-  const { loadMoreMessagingForPlatform, loadMoreSessions, refreshCronJobs, refreshMessagingSessions, refreshSessions } =
-    useSessionListActions({ profileScope })
+  const { loadMoreSessions, refreshCronJobs, refreshMessagingSessions, refreshSessions } = useSessionListActions({
+    profileScope
+  })
 
   const updateActiveSessionRuntimeInfo = useCallback(
     (info: { branch?: string; cwd?: string }) => {
@@ -496,9 +497,7 @@ export function ContribWiring({ children }: { children: ReactNode }) {
     openNewSessionTile,
     removeSession,
     resumeSession,
-    selectSidebarItem,
-    startFreshSessionDraft,
-    unarchiveSession
+    startFreshSessionDraft
   } = useSessionActions({
     activeSessionId,
     activeSessionIdRef,
@@ -633,31 +632,6 @@ export function ContribWiring({ children }: { children: ReactNode }) {
     runCreatePinnedTo
   })
 
-  // "New project" DRAG completion: the dialog created a project that was
-  // dropped onto a chat zone (tab-strip slot / pane edge / pane center). Open
-  // its fresh session draft exactly there — the same `openNewSessionTile`
-  // create path the new-session drags use — so the project starts, and stays,
-  // where it was dropped. Consume-once: drop the request after handling.
-  const newProjectSessionRequest = useStore($newProjectSessionRequest)
-
-  useEffect(() => {
-    if (!newProjectSessionRequest) {
-      return
-    }
-
-    const { path, placement } = newProjectSessionRequest
-
-    $newProjectSessionRequest.set(null)
-    void openNewSessionTile(placement.dir, {
-      anchor: placement.anchor,
-      before: placement.before,
-      cwd: path,
-      // Same draft-tab contract as onNewSessionSplit: a center/strip drop is
-      // an unlisted draft tab until its first turn; an edge split lists.
-      listed: placement.dir === 'center' ? false : undefined
-    })
-  }, [newProjectSessionRequest, openNewSessionTile])
-
   const composer = useComposerActions({ activeSessionId, currentCwd, requestGateway })
 
   const branchInNewChat = useCallback(
@@ -681,7 +655,6 @@ export function ContribWiring({ children }: { children: ReactNode }) {
     executeSlashCommand,
     handleThreadMessagesChange,
     reloadFromMessage,
-    restoreToMessage,
     steerPrompt,
     injectHiddenPrompt,
     submitText
@@ -1014,22 +987,10 @@ export function ContribWiring({ children }: { children: ReactNode }) {
   const nextActions: WiringActions = {
     onAddContextRef: composer.addContextRefAttachment,
     onAddUrl: url => composer.addContextRefAttachment(`@url:${formatRefValue(url)}`, url),
-    // The sidebar row menu reuses this verb in the Archived view too, where the
-    // row is already archived — dispatch by state so the verb restores there
-    // instead of re-archiving (#98813).
-    onArchiveSession: sessionId => {
-      const listed = $sessions.get().find(session => sessionMatchesStoredId(session, sessionId))
-
-      const isArchived =
-        listed?.archived === true || $archivedSessions.get().some(session => sessionMatchesStoredId(session, sessionId))
-
-      void (isArchived ? unarchiveSession(sessionId) : archiveSession(sessionId))
-    },
     onAttachDroppedItems: composer.attachDroppedItems,
     onAttachImageBlob: composer.attachImageBlob,
     onAttachPastedText: composer.attachPastedText,
     onBranchInNewChat: messageId => void branchInNewChat(messageId),
-    onBranchSession: sessionId => void branchStoredSession(sessionId),
     onCancel: cancelRun,
     onDeleteSelectedSession: () => {
       const id = $selectedStoredSessionId.get()
@@ -1038,34 +999,14 @@ export function ContribWiring({ children }: { children: ReactNode }) {
         void removeSession(id)
       }
     },
-    onDeleteSession: sessionId => void removeSession(sessionId),
     onDismissError: dismissError,
     onEdit: editMessage,
-    onLoadMoreMessaging: loadMoreMessagingForPlatform,
-    onLoadMoreSessions: loadMoreSessions,
-    onRetrySessions: () => refreshSessions().catch(() => undefined),
-    onNavigate: selectSidebarItem,
-    onNewSessionInWorkspace: path => startSessionInWorkspace(path, { openTab: true }),
-    onNewSessionSplit: (dir, opts) =>
-      void openNewSessionTile(dir, {
-        ...opts,
-        // A CENTER drop stacks a fresh TAB: keep the existing draft-tab
-        // contract and leave it out of the sidebar until its first turn
-        // persists (same as the tab-strip "+" and the occupied-project "+").
-        // An EDGE drop SPLITS a visible pane — list it like every other split.
-        listed: dir === 'center' ? false : undefined
-      }),
     onPasteClipboardImage: opts => composer.pasteClipboardImage(opts),
     onPickFiles: () => void composer.pickContextPaths('file'),
     onPickFolders: () => void composer.pickContextPaths('folder'),
     onPickImages: () => void composer.pickImages(),
     onReload: reloadFromMessage,
     onRemoveAttachment: id => void composer.removeAttachment(id),
-    onRestoreToMessage: restoreToMessage,
-    // Already on screen (open tile, or the main session)? Jump to its tab;
-    // otherwise load it into main. Same owner-aware door every other session
-    // link uses (openStoredSession).
-    onResumeSession: openStoredSession,
     onRetryResume: sessionId => void resumeSession(sessionId, true),
     onSteer: steerPrompt,
     onSteerHidden: injectHiddenPrompt,
@@ -1093,11 +1034,6 @@ export function ContribWiring({ children }: { children: ReactNode }) {
   // surface's own atom subscriptions. A wiring tick that doesn't touch a
   // node's keys leaves its element reference intact, so `WiredPane` (memoized)
   // bails on that pane subtree — panes render independently of one another.
-  const sidebarNode = useMemo(
-    () => <SidebarSurface actions={actions} currentView={currentView} />,
-    [actions, currentView]
-  )
-
   const terminalNode = useMemo(() => <TerminalSurface />, [])
 
   const statusbarNode = useMemo(
@@ -1122,11 +1058,10 @@ export function ContribWiring({ children }: { children: ReactNode }) {
   const api = useMemo<WiringApi>(
     () => ({
       chatRoutes: chatRoutesNode,
-      sidebar: sidebarNode,
       statusbar: statusbarNode,
       terminal: terminalNode
     }),
-    [chatRoutesNode, sidebarNode, statusbarNode, terminalNode]
+    [chatRoutesNode, statusbarNode, terminalNode]
   )
 
   // The REAL titlebar tool clusters (sidebar/flip toggles, haptics, keybinds,
@@ -1235,6 +1170,8 @@ export function ContribWiring({ children }: { children: ReactNode }) {
       <FileActionDialogs />
       <McpInstallDeepLinkDialog />
       <RemoteFolderPicker />
+      {/* One mount for the whole app. The header of WorktreeDialog tells why. */}
+      <WorktreeDialog />
       <FindBar />
 
       {settingsOpen && (

@@ -1,9 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import type { SidebarNavItem } from '../types'
-
-import { latestChatActions, latestSidebarActions } from './latest-actions'
-import type { ChatActions, SidebarActions } from './types'
+import { latestChatActions } from './latest-actions'
+import type { ChatActions } from './types'
 
 function makeChatActions(): ChatActions {
   return {
@@ -23,28 +21,12 @@ function makeChatActions(): ChatActions {
     onPickImages: vi.fn(),
     onReload: vi.fn(),
     onRemoveAttachment: vi.fn(),
-    onRestoreToMessage: vi.fn(),
     onRetryResume: vi.fn(),
     onSteer: vi.fn(),
     onSteerHidden: vi.fn(),
     onSubmit: vi.fn(),
     onThreadMessagesChange: vi.fn(),
     onToggleSelectedPin: vi.fn()
-  }
-}
-
-function makeSidebarActions(): SidebarActions {
-  return {
-    onArchiveSession: vi.fn(),
-    onBranchSession: vi.fn(),
-    onDeleteSession: vi.fn(),
-    onLoadMoreMessaging: vi.fn(),
-    onLoadMoreSessions: vi.fn(),
-    onRetrySessions: vi.fn(),
-    onNavigate: vi.fn(),
-    onNewSessionInWorkspace: vi.fn(),
-    onNewSessionSplit: vi.fn(),
-    onResumeSession: vi.fn()
   }
 }
 
@@ -72,57 +54,34 @@ describe('latestActions adapters', () => {
     expect(latestSteer).toHaveBeenCalledWith('continue in selected session')
   })
 
-  it('dereferences the latest sidebar handler from a stable actions object', () => {
-    const staleNavigate = vi.fn()
-    const latestNavigate = vi.fn()
-    const item = { id: 'settings', icon: vi.fn(), label: 'Settings', route: '/settings' } satisfies SidebarNavItem
-    const actions = makeSidebarActions()
-    actions.onNavigate = staleNavigate
-    const adapted = latestSidebarActions(actions)
-
-    actions.onNavigate = latestNavigate
-    adapted.onNavigate(item)
-
-    expect(staleNavigate).not.toHaveBeenCalled()
-    expect(latestNavigate).toHaveBeenCalledWith(item)
-  })
-
   // An absent optional handler must stay absent through the adapter. Children
   // gate on PRESENCE, not just invocation: onDismissError renders the dismiss
-  // button only when defined, and onRestoreToMessage gates the restore-confirm
-  // flow. Wrapping an undefined field in an arrow function makes it
+  // button only when defined, and onBranchInNewChat gates its menu row. Wrapping an undefined field in an arrow function makes it
   // unconditionally truthy, which would paint a dead dismiss button.
   it('leaves absent optional handlers undefined instead of always-truthy wrappers', () => {
     const chat = makeChatActions()
     chat.onDismissError = undefined
-    chat.onRestoreToMessage = undefined
+    chat.onBranchInNewChat = undefined
 
     const adaptedChat = latestChatActions(chat)
 
     expect(adaptedChat.onDismissError).toBeUndefined()
-    expect(adaptedChat.onRestoreToMessage).toBeUndefined()
-
-    const sidebar = makeSidebarActions()
-    sidebar.onLoadMoreMessaging = undefined
-
-    const adaptedSidebar = latestSidebarActions(sidebar)
-
-    expect(adaptedSidebar.onLoadMoreMessaging).toBeUndefined()
+    expect(adaptedChat.onBranchInNewChat).toBeUndefined()
   })
 
   it('still late-binds a PRESENT optional handler to the latest closure', async () => {
-    const staleRestore = vi.fn(async () => undefined)
-    const latestRestore = vi.fn(async () => undefined)
+    const staleDismiss = vi.fn()
+    const latestDismiss = vi.fn()
     const actions = makeChatActions()
-    actions.onRestoreToMessage = staleRestore
+    actions.onDismissError = staleDismiss
 
     const adapted = latestChatActions(actions)
 
-    actions.onRestoreToMessage = latestRestore
+    actions.onDismissError = latestDismiss
 
-    expect(adapted.onRestoreToMessage).toBeTypeOf('function')
-    await adapted.onRestoreToMessage!('msg-1')
-    expect(latestRestore).toHaveBeenCalledWith('msg-1')
-    expect(staleRestore).not.toHaveBeenCalled()
+    expect(adapted.onDismissError).toBeTypeOf('function')
+    adapted.onDismissError!('msg-1')
+    expect(latestDismiss).toHaveBeenCalledWith('msg-1')
+    expect(staleDismiss).not.toHaveBeenCalled()
   })
 })

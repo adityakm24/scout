@@ -6,8 +6,21 @@ export interface BrowserScreenLease {
   viewer_hash: null | string
 }
 
+/** What a viewer may do with the bot's computer, set per bot and enforced by the backend:
+ *  `status` text only (no pixels), `preview` live view, `takeover` live view + control. */
+export type ComputerAccess = 'preview' | 'status' | 'takeover'
+
+/** The active tab as text — all the Status level shows. */
+export interface BrowserScreenPage {
+  title: string
+  url: string
+}
+
 export interface BrowserScreenStatus {
+  /** Absent on an older backend, which serves every viewer like Takeover. */
+  access?: ComputerAccess
   lease: BrowserScreenLease
+  page?: BrowserScreenPage | null
   running: boolean
 }
 
@@ -22,8 +35,9 @@ const call = <T>(profile: ProfileScope | undefined, path: string, method = 'GET'
 
 export const getBrowserScreen = (profile?: ProfileScope) => call<BrowserScreenStatus>(profile, '/api/browser-screen')
 
-export const observeBrowserScreen = (profile?: ProfileScope) =>
-  call<BrowserScreenObserve>(profile, '/api/browser-screen/observe', 'POST', {})
+/** A reconnecting viewer passes its earlier id back, so control it holds stays its own. */
+export const observeBrowserScreen = (profile?: ProfileScope, viewerId?: string) =>
+  call<BrowserScreenObserve>(profile, '/api/browser-screen/observe', 'POST', viewerId ? { viewer_id: viewerId } : {})
 
 export const setBrowserScreenControl = (profile: ProfileScope | undefined, viewerId: string, take: boolean) =>
   call<{ lease: BrowserScreenLease }>(profile, '/api/browser-screen/lease', 'POST', { viewer_id: viewerId, take })

@@ -114,6 +114,7 @@ export interface Translations {
     rename: string
     namePlaceholder: string
     renameHint: string
+    editAppearance: string
     changePhoto: string
     removePhoto: string
     photoTooLarge: string
@@ -132,14 +133,53 @@ export interface Translations {
       takeOverFailed: string
       watching: string
       youreInControl: string
+      /** Preview level: the live view without the Take control button. */
+      viewOnly: string
+      viewOnlyHint: string
+      /** Status level: text only, no pixels. */
+      statusOnly: string
+      statusOnlyDetail: string
+      statusBrowsing: (title: string) => string
+      statusIdle: string
     }
     persona: {
-      soul: string
-      soulCaption: string
+      instructions: string
+      instructionsCaption: string
       memory: string
       memoryCaption: string
       user: string
       userCaption: string
+      notesCount: (count: number) => string
+      entitiesCount: (count: number) => string
+      tidied: (when: string) => string
+      learning: string
+      sources: Record<'email' | 'ponder' | 'tool' | 'user' | 'web', string>
+      unconfirmed: string
+      unconfirmedHint: string
+      keep: string
+      forget: string
+      forgetPrompt: (title: string) => string
+      forgotten: string
+      sheetTabs: { activity: string; notes: string; people: string }
+      searchMemory: string
+      noMatches: string
+      entityTypes: Record<'account' | 'other' | 'person' | 'place' | 'preference' | 'project', string>
+      links: (count: number) => string
+      ponderBody: string
+      ponderOff: string
+      ponderNever: string
+      ponderRuns: (count: number, max: number) => string
+      showAll: (count: number) => string
+      emptyMemory: string
+      emptyPeople: string
+      emptyUser: string
+      addFact: string
+      labelPlaceholder: string
+      valuePlaceholder: string
+      legacyHint: string
+      back: string
+      edit: string
+      done: string
       edited: (date: string) => string
       entries: (count: number) => string
       never: string
@@ -161,6 +201,7 @@ export interface Translations {
     requests: {
       approvals: string
       noApprovals: string
+      reviewOrder: string
       allow: string
       deny: string
     }
@@ -717,6 +758,7 @@ export interface Translations {
       inputTitleNamed: (session: string) => string
       inputBody: string
       turnDoneTitle: string
+      botRepliedTitle: (bot: string) => string
       turnDoneBody: string
       turnErrorTitle: string
       backgroundDoneTitle: string
@@ -993,6 +1035,11 @@ export interface Translations {
       serveFailed: string
       signedOut: string
       steps: string[]
+      devicesTitle: string
+      lastUsed: (when: string) => string
+      revoke: string
+      revoked: string
+      revokeFailed: string
     }
     accountTitle: string
     searchPlaceholder: Record<'about' | 'config' | 'keys' | 'mcp' | 'sessions', string>
@@ -3713,6 +3760,7 @@ export interface Translations {
       commandDetails: string
       moreOptions: string
       allowSession: string
+      allowFolder: string
       alwaysAllowMenu: string
       jumpToApproval: string
       reject: string

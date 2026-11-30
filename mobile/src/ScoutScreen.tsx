@@ -1,6 +1,6 @@
 import * as Location from 'expo-location'
 import * as Notifications from 'expo-notifications'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AppState, Linking, Pressable, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { WebView, type WebViewMessageEvent } from 'react-native-webview'
@@ -20,7 +20,7 @@ import {
 } from './gateway-ws'
 import type { Pairing } from './pairing'
 import { notifyLocally, setWatching, startPush } from './push'
-import { colors } from './theme'
+import { type PageAppearance, readPageAppearance, type ShellColors, useShellColors } from './theme'
 
 // Scout's own notices ("Ordered, arriving in 11 minutes") show as banners even while the app is open.
 Notifications.setNotificationHandler({
@@ -34,7 +34,20 @@ Notifications.setNotificationHandler({
 
 /** Scout itself: the desktop renderer, served by the paired computer, with the phone's own
  *  abilities offered to it as `window.scoutNative`. */
-export function ScoutScreen({ onUnpair, pairing }: { onUnpair: () => void; pairing: Pairing }) {
+export function ScoutScreen({
+  background,
+  onAppearance,
+  onUnpair,
+  pairing
+}: {
+  /** What shows behind the page while it loads and at its edges: the page's own colour once known. */
+  background: string
+  onAppearance: (appearance: PageAppearance) => void
+  onUnpair: () => void
+  pairing: Pairing
+}) {
+  const colors = useShellColors()
+  const styles = useMemo(() => screenStyles(colors, background), [colors, background])
   const webview = useRef<WebView>(null)
   const sockets = useRef(new Map<number, WebSocket>())
   const [failed, setFailed] = useState('')
@@ -189,6 +202,18 @@ export function ScoutScreen({ onUnpair, pairing }: { onUnpair: () => void; pairi
       })
 
       return true
+    }
+
+    // The page's theme changed (or it just loaded): the status bar and the strips around the page
+    // follow it.
+    if (kind === 'appearance') {
+      const appearance = readPageAppearance(payload)
+
+      if (appearance) {
+        onAppearance(appearance)
+      }
+
+      return Boolean(appearance)
     }
 
     if (kind === 'watch') {
@@ -356,13 +381,15 @@ function tappedChat(response: Notifications.NotificationResponse | null): null |
   return typeof sessionId === 'string' && sessionId ? sessionId : null
 }
 
-const styles = StyleSheet.create({
-  body: { color: colors.textSecondary, fontSize: 15, textAlign: 'center' },
-  button: { backgroundColor: colors.accent, borderRadius: 999, paddingHorizontal: 20, paddingVertical: 12 },
-  buttonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
-  center: { alignItems: 'center', gap: 16, justifyContent: 'center', padding: 24 },
-  link: { color: colors.accent, fontSize: 15 },
-  screen: { backgroundColor: colors.background, flex: 1 },
-  title: { color: colors.text, fontSize: 22, fontWeight: '700' },
-  web: { backgroundColor: colors.background, flex: 1 }
-})
+function screenStyles(colors: ShellColors, background: string) {
+  return StyleSheet.create({
+    body: { color: colors.textSecondary, fontSize: 15, textAlign: 'center' },
+    button: { backgroundColor: colors.accent, borderRadius: 999, paddingHorizontal: 20, paddingVertical: 12 },
+    buttonText: { color: colors.accentInk, fontSize: 16, fontWeight: '600' },
+    center: { alignItems: 'center', gap: 16, justifyContent: 'center', padding: 24 },
+    link: { color: colors.accent, fontSize: 15 },
+    screen: { backgroundColor: background, flex: 1 },
+    title: { color: colors.text, fontSize: 22, fontWeight: '700' },
+    web: { backgroundColor: background, flex: 1 }
+  })
+}

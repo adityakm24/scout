@@ -123,6 +123,11 @@ type BotsMessages = {
     pinned: string
     needsAttention: string
     needsInput: string
+    statusWorking: string
+    statusWaiting: string
+    statusBlocked: string
+    statusUnread: string
+    messages: string
     /** The kind filter's three options, in menu order. */
     botsAndGroups: string
     botsOnly: string
@@ -205,6 +210,18 @@ type BotsMessages = {
     createFailed: string
     advanced: string
     advancedHint: string
+    /** Edit Profile: what a viewer may do with this bot's computer (Computer tab). */
+    computerAccess: string
+    computerAccessHint: string
+    computerAccessStatus: string
+    computerAccessStatusHint: string
+    computerAccessPreview: string
+    computerAccessPreviewHint: string
+    computerAccessTakeover: string
+    computerAccessTakeoverHint: string
+    /** Edit Profile, primary bot only: route specialist work to teammates. */
+    chiefOfStaff: string
+    chiefOfStaffHint: string
     advancedFailed: string
     openAnotherChatUnsupported: string
     remoteConnectionsUnsupported: string
@@ -219,12 +236,21 @@ type BotsMessages = {
     openGateways: string
     /** Stands under the bot's name in a chat it has not spoken in yet. */
     chatEmpty: string
+    starter1: string
+    starter2: string
+    starter3: string
+    starter4: string
+    firstBotTitle: string
+    firstBotBody: string
+    firstBotAction: string
     /** First line of a brand-new bot's forever-chat — see `kickoffText`. */
     kickoff: string
   }
   /** Avatar picker: shapes, blobs, pets, uploads, generation. */
   avatar: {
     classicShapes: string
+    characters: string
+    characterFromName: string
     blobFromName: string
     unlockFollowsName: string
     randomize: string
@@ -319,6 +345,7 @@ type BotsMessages = {
     memberThinking: (name: string) => string
     roomWorking: string
     messageRoom: (group: string) => string
+    send: string
     newThreadPlaceholder: (group: string) => string
     everyoneMeta: string
     commandApproval: string
@@ -326,6 +353,12 @@ type BotsMessages = {
     wantsToRunCommand: (handle: string) => string
     asks: (handle: string) => string
     answerTo: (member: string) => string
+    /** Seat cap (bot_mode.max_group_members), in the create / edit-members / manage-groups dialogs. */
+    pickMembers: (limit: number) => string
+    pickMembersFor: (limit: number, group: string) => string
+    memberLimitReached: (limit: number) => string
+    membersOutOfRange: (limit: number) => string
+    groupFull: (group: string, limit: number) => string
   }
   /** Skills hub + MCP setup surfaces embedded in the bot editor. */
   tools: {
@@ -574,6 +607,11 @@ const en: BotsMessages = {
     pinned: 'Pinned',
     needsAttention: 'needs attention',
     needsInput: 'Needs your input',
+    statusWorking: 'Working…',
+    statusWaiting: 'Waiting for you',
+    statusBlocked: 'Stuck — open to see why',
+    statusUnread: 'New reply',
+    messages: 'Messages',
     botsAndGroups: 'Bots and group chats',
     botsOnly: 'Bots only',
     groupsOnly: 'Group chats only',
@@ -651,6 +689,17 @@ const en: BotsMessages = {
     createFailed: 'Could not create the profile yet',
     advanced: 'Advanced',
     advancedHint: 'Advanced — model, skills, toolsets, SOUL.md',
+    computerAccess: 'Computer access',
+    computerAccessHint: 'What you see of this bot’s computer in its Computer tab.',
+    computerAccessStatus: 'Status',
+    computerAccessStatusHint: 'Text only — what it’s doing, never its screen.',
+    computerAccessPreview: 'Preview',
+    computerAccessPreviewHint: 'Watch the live screen, without taking control.',
+    computerAccessTakeover: 'Takeover',
+    computerAccessTakeoverHint:
+      'Watch and take control. The bot pauses while you drive and resumes when you hand back.',
+    chiefOfStaff: 'Chief of staff',
+    chiefOfStaffHint: 'Hand requests that another bot specialises in to that bot, then report back.',
     advancedFailed: 'Advanced configuration failed',
     openAnotherChatUnsupported: 'Update Scout Desktop to open another Bot chat.',
     remoteConnectionsUnsupported: 'Update Scout Desktop to chat with bots on other connections.',
@@ -662,10 +711,23 @@ const en: BotsMessages = {
     openChatFailedMessage: 'Try again.',
     openGateways: 'Open Gateways',
     chatEmpty: 'Say something to get started.',
+    starter1: 'What can you do for me?',
+
+    starter2: 'Summarise what came in overnight',
+
+    starter3: 'Plan my day around my calendar',
+
+    starter4: 'Remind me before my next meeting',
+    firstBotTitle: 'Make your first bot',
+    firstBotBody:
+      'Give a bot one job — an inbox helper, a researcher, a price watcher — and it gets its own chat, memory and computer.',
+    firstBotAction: 'New bot',
     kickoff: 'Hey, tell me about yourself!'
   },
   avatar: {
     classicShapes: 'Classic shapes',
+    characters: 'Characters',
+    characterFromName: 'Character picked from the bot’s name',
     blobFromName: 'Blob face — drawn from the bot’s name',
     unlockFollowsName: 'Unlock — the face follows the bot’s name again',
     randomize: 'Randomize',
@@ -759,13 +821,21 @@ const en: BotsMessages = {
     memberThinking: name => `${name} is thinking…`,
     roomWorking: 'The room is working…',
     messageRoom: group => `Message ${group}`,
+    send: 'Send',
     newThreadPlaceholder: group => `New thread in ${group}… (@name to direct, @everyone for all)`,
     everyoneMeta: 'Every bot in the room',
     commandApproval: 'command approval',
     answerFailed: (handle, error) => `Could not send the answer to @${handle}: ${error}`,
     wantsToRunCommand: handle => `@${handle} wants to run a command:`,
     asks: handle => `@${handle} asks:`,
-    answerTo: member => `Answer @${member}`
+    answerTo: member => `Answer @${member}`,
+    pickMembers: limit =>
+      `Pick 2–${limit} bots. Local memberships sync through each Bot profile; cross-machine members stay scoped to this room.`,
+    pickMembersFor: (limit, group) =>
+      `Pick 2–${limit} bots for “${group}”. The room, its history and its member sessions stay as they are.`,
+    memberLimitReached: limit => `A group chat seats at most ${limit} bots. Remove one to add another.`,
+    membersOutOfRange: limit => `A group chat needs between 2 and ${limit} bots.`,
+    groupFull: (group, limit) => `“${group}” already has ${limit} bots, the most a group chat can seat.`
   },
   tools: {
     installHint: name => `Install "${name}" and add it to the list above`,
@@ -1010,6 +1080,11 @@ const ja: BotsMessages = {
     pinned: 'ピン留め',
     needsAttention: '要対応',
     needsInput: '入力が必要です',
+    statusWorking: '作業中…',
+    statusWaiting: 'あなたの返事待ち',
+    statusBlocked: '問題が発生 — 開いて確認',
+    statusUnread: '新しい返信',
+    messages: 'メッセージ',
     botsAndGroups: 'ボットとグループチャット',
     botsOnly: 'ボットのみ',
     groupsOnly: 'グループチャットのみ',
@@ -1086,6 +1161,16 @@ const ja: BotsMessages = {
     createFailed: 'プロファイルをまだ作成できませんでした',
     advanced: '詳細設定',
     advancedHint: '詳細設定 — モデル、スキル、ツールセット、SOUL.md',
+    computerAccess: 'コンピューターへのアクセス',
+    computerAccessHint: 'コンピューター タブでこのボットのコンピューターをどこまで見られるか。',
+    computerAccessStatus: 'ステータス',
+    computerAccessStatusHint: 'テキストのみ — 作業内容だけで、画面は表示しません。',
+    computerAccessPreview: 'プレビュー',
+    computerAccessPreviewHint: 'ライブ画面を見られますが、操作はできません。',
+    computerAccessTakeover: 'テイクオーバー',
+    computerAccessTakeoverHint: '見て操作もできます。操作中はボットが一時停止し、返すと再開します。',
+    chiefOfStaff: 'チーフ・オブ・スタッフ',
+    chiefOfStaffHint: '別のボットが得意な依頼はそのボットに任せ、結果を報告します。',
     advancedFailed: '詳細設定に失敗しました',
     openAnotherChatUnsupported: '別のボットチャットを開くには Scout Desktop を更新してください。',
     remoteConnectionsUnsupported: '他の接続上のボットとチャットするには Scout Desktop を更新してください。',
@@ -1097,10 +1182,23 @@ const ja: BotsMessages = {
     openChatFailedMessage: 'もう一度お試しください。',
     openGateways: 'ゲートウェイを開く',
     chatEmpty: '何か書いて始めましょう。',
+    starter1: '何ができますか？',
+
+    starter2: '夜の間に届いたものを要約して',
+
+    starter3: 'カレンダーに合わせて今日の予定を立てて',
+
+    starter4: '次の会議の前にリマインドして',
+    firstBotTitle: '最初のボットを作る',
+    firstBotBody:
+      'ボットに1つの仕事を任せましょう。受信箱の整理、リサーチ、価格の見張りなど。専用のチャット、メモリ、コンピューターが付きます。',
+    firstBotAction: '新しいボット',
     kickoff: 'こんにちは、自己紹介をしてください！'
   },
   avatar: {
     classicShapes: 'クラシックシェイプ',
+    characters: 'キャラクター',
+    characterFromName: 'ボットの名前から選ばれるキャラクター',
     blobFromName: 'ブロブ顔 — ボットの名前から描画',
     unlockFollowsName: 'ロック解除 — 顔がボットの名前に再び追従します',
     randomize: 'ランダム',
@@ -1194,13 +1292,22 @@ const ja: BotsMessages = {
     memberThinking: name => `${name}が考えています…`,
     roomWorking: 'ルームが作業中です…',
     messageRoom: group => `${group}にメッセージ`,
+    send: '送信',
     newThreadPlaceholder: group => `${group}で新しいスレッド…（@名前で個別、@everyoneで全員）`,
     everyoneMeta: 'ルーム内のすべてのボット',
     commandApproval: 'コマンドの承認',
     answerFailed: (handle, error) => `@${handle}に回答を送信できませんでした: ${error}`,
     wantsToRunCommand: handle => `@${handle}がコマンドを実行しようとしています:`,
     asks: handle => `@${handle}からの質問:`,
-    answerTo: member => `@${member}に回答`
+    answerTo: member => `@${member}に回答`,
+    pickMembers: limit =>
+      `2〜${limit}個のボットを選んでください。ローカルのメンバーシップは各ボットのプロファイルで同期され、別マシンのメンバーはこのルームに限定されます。`,
+    pickMembersFor: (limit, group) =>
+      `「${group}」のボットを2〜${limit}個選んでください。ルーム、履歴、メンバーのセッションはそのまま残ります。`,
+    memberLimitReached: limit =>
+      `グループチャットに参加できるボットは最大${limit}個です。追加するには1つ外してください。`,
+    membersOutOfRange: limit => `グループチャットには2〜${limit}個のボットが必要です。`,
+    groupFull: (group, limit) => `「${group}」にはすでに上限の${limit}個のボットがいます。`
   },
   tools: {
     installHint: name => `「${name}」をインストールして上の一覧に追加`,
@@ -1442,6 +1549,11 @@ const zh: BotsMessages = {
     pinned: '已置顶',
     needsAttention: '需要处理',
     needsInput: '需要你输入',
+    statusWorking: '工作中…',
+    statusWaiting: '等待你回复',
+    statusBlocked: '出了问题 — 打开查看',
+    statusUnread: '新回复',
+    messages: '消息',
     botsAndGroups: '机器人和群聊',
     botsOnly: '仅机器人',
     groupsOnly: '仅群聊',
@@ -1514,6 +1626,16 @@ const zh: BotsMessages = {
     createFailed: '暂时无法创建配置档案',
     advanced: '高级',
     advancedHint: '高级 — 模型、技能、工具集、SOUL.md',
+    computerAccess: '电脑访问权限',
+    computerAccessHint: '在“电脑”标签页中能看到这个机器人的电脑到什么程度。',
+    computerAccessStatus: '状态',
+    computerAccessStatusHint: '仅文字 — 只显示它在做什么，不显示屏幕。',
+    computerAccessPreview: '预览',
+    computerAccessPreviewHint: '观看实时屏幕，但不能接管控制。',
+    computerAccessTakeover: '接管',
+    computerAccessTakeoverHint: '观看并接管控制。你操作时机器人暂停，交还后继续。',
+    chiefOfStaff: '幕僚长',
+    chiefOfStaffHint: '把其他机器人擅长的请求交给那个机器人，然后汇报结果。',
     advancedFailed: '高级配置失败',
     openAnotherChatUnsupported: '请更新 Scout Desktop 以打开另一个机器人聊天。',
     remoteConnectionsUnsupported: '请更新 Scout Desktop 以与其他连接上的机器人聊天。',
@@ -1525,10 +1647,22 @@ const zh: BotsMessages = {
     openChatFailedMessage: '请重试。',
     openGateways: '打开网关',
     chatEmpty: '说点什么开始吧。',
+    starter1: '你能为我做什么？',
+
+    starter2: '总结一下昨晚收到的内容',
+
+    starter3: '根据我的日历安排今天',
+
+    starter4: '在下次会议前提醒我',
+    firstBotTitle: '创建你的第一个机器人',
+    firstBotBody: '给机器人一项工作——收件箱助手、研究员、价格监控——它会拥有自己的聊天、记忆和电脑。',
+    firstBotAction: '新建机器人',
     kickoff: '你好，介绍一下你自己吧！'
   },
   avatar: {
     classicShapes: '经典形状',
+    characters: '角色',
+    characterFromName: '根据机器人名称选择的角色',
     blobFromName: '斑点脸 — 根据机器人名称绘制',
     unlockFollowsName: '解锁 — 面孔再次跟随机器人名称',
     randomize: '随机',
@@ -1619,13 +1753,19 @@ const zh: BotsMessages = {
     memberThinking: name => `${name} 正在思考…`,
     roomWorking: '房间正在处理…',
     messageRoom: group => `发消息给 ${group}`,
+    send: '发送',
     newThreadPlaceholder: group => `在 ${group} 中开启新讨论串…（@名称指定，@everyone 全体）`,
     everyoneMeta: '房间里的所有机器人',
     commandApproval: '命令批准',
     answerFailed: (handle, error) => `无法将回答发送给 @${handle}：${error}`,
     wantsToRunCommand: handle => `@${handle} 想执行一个命令：`,
     asks: handle => `@${handle} 的提问：`,
-    answerTo: member => `回答 @${member}`
+    answerTo: member => `回答 @${member}`,
+    pickMembers: limit => `选择 2–${limit} 个机器人。本地成员关系通过各机器人的配置档案同步；跨设备成员仅限于此群聊。`,
+    pickMembersFor: (limit, group) => `为“${group}”选择 2–${limit} 个机器人。群聊、历史记录和成员会话保持不变。`,
+    memberLimitReached: limit => `一个群聊最多容纳 ${limit} 个机器人。请先移除一个再添加。`,
+    membersOutOfRange: limit => `群聊需要 2 到 ${limit} 个机器人。`,
+    groupFull: (group, limit) => `“${group}”已有 ${limit} 个机器人，已达群聊上限。`
   },
   tools: {
     installHint: name => `安装“${name}”并添加到上方列表`,
@@ -1864,6 +2004,11 @@ const zhHant: BotsMessages = {
     pinned: '已釘選',
     needsAttention: '需要處理',
     needsInput: '需要您的輸入',
+    statusWorking: '工作中…',
+    statusWaiting: '等待你回覆',
+    statusBlocked: '出了問題 — 打開查看',
+    statusUnread: '新回覆',
+    messages: '訊息',
     botsAndGroups: '機器人和群組聊天',
     botsOnly: '僅機器人',
     groupsOnly: '僅群組聊天',
@@ -1936,6 +2081,16 @@ const zhHant: BotsMessages = {
     createFailed: '暫時無法建立設定檔',
     advanced: '進階',
     advancedHint: '進階 — 模型、技能、工具集、SOUL.md',
+    computerAccess: '電腦存取權限',
+    computerAccessHint: '在「電腦」分頁中能看到這個機器人的電腦到什麼程度。',
+    computerAccessStatus: '狀態',
+    computerAccessStatusHint: '僅文字 — 只顯示它在做什麼，不顯示螢幕。',
+    computerAccessPreview: '預覽',
+    computerAccessPreviewHint: '觀看即時螢幕，但不能接管控制。',
+    computerAccessTakeover: '接管',
+    computerAccessTakeoverHint: '觀看並接管控制。你操作時機器人暫停，交還後繼續。',
+    chiefOfStaff: '幕僚長',
+    chiefOfStaffHint: '把其他機器人擅長的請求交給那個機器人，然後回報結果。',
     advancedFailed: '進階設定失敗',
     openAnotherChatUnsupported: '請更新 Scout Desktop 以開啟另一個機器人聊天。',
     remoteConnectionsUnsupported: '請更新 Scout Desktop 以與其他連線上的機器人聊天。',
@@ -1947,10 +2102,22 @@ const zhHant: BotsMessages = {
     openChatFailedMessage: '請再試一次。',
     openGateways: '開啟閘道',
     chatEmpty: '說點什麼開始吧。',
+    starter1: '你能為我做什麼？',
+
+    starter2: '總結一下昨晚收到的內容',
+
+    starter3: '依我的行事曆安排今天',
+
+    starter4: '在下次會議前提醒我',
+    firstBotTitle: '建立你的第一個機器人',
+    firstBotBody: '給機器人一項工作——收件匣助手、研究員、價格監看——它會擁有自己的聊天、記憶和電腦。',
+    firstBotAction: '新增機器人',
     kickoff: '你好，介紹一下你自己吧！'
   },
   avatar: {
     classicShapes: '經典形狀',
+    characters: '角色',
+    characterFromName: '依機器人名稱選擇的角色',
     blobFromName: '斑點臉 — 依機器人名稱繪製',
     unlockFollowsName: '解鎖 — 面孔再次跟隨機器人名稱',
     randomize: '隨機',
@@ -2041,13 +2208,20 @@ const zhHant: BotsMessages = {
     memberThinking: name => `${name} 正在思考…`,
     roomWorking: '房間正在處理…',
     messageRoom: group => `傳訊息給 ${group}`,
+    send: '傳送',
     newThreadPlaceholder: group => `在 ${group} 中開啟新討論串…（@名稱指定，@everyone 全體）`,
     everyoneMeta: '房間裡的所有機器人',
     commandApproval: '命令核准',
     answerFailed: (handle, error) => `無法將回答傳送給 @${handle}：${error}`,
     wantsToRunCommand: handle => `@${handle} 想執行一個命令：`,
     asks: handle => `@${handle} 的提問：`,
-    answerTo: member => `回覆 @${member}`
+    answerTo: member => `回覆 @${member}`,
+    pickMembers: limit =>
+      `選擇 2–${limit} 個機器人。本機成員關係透過各機器人的設定檔同步；跨裝置成員僅限於此群組聊天。`,
+    pickMembersFor: (limit, group) => `為「${group}」選擇 2–${limit} 個機器人。群組、歷史記錄和成員工作階段保持不變。`,
+    memberLimitReached: limit => `一個群組聊天最多容納 ${limit} 個機器人。請先移除一個再新增。`,
+    membersOutOfRange: limit => `群組聊天需要 2 到 ${limit} 個機器人。`,
+    groupFull: (group, limit) => `「${group}」已有 ${limit} 個機器人，已達群組聊天上限。`
   },
   tools: {
     installHint: name => `安裝「${name}」並新增至上方清單`,

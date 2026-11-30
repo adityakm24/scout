@@ -1,12 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
   <!--
-    The Scout mark: the agent's own face. The app-icon tile IS the face (a violet rounded square,
-    supplied by the generator from the platform backgrounds); these are its two eyes and their
-    glints, drawn on the 1024 tile. Proportions follow the default agent avatar.
-    scripts/generate_icons.py reads the paths by id; their fills here are only a preview.
+    The Scout mark: Scout's pixel cat (the same 12x12 sprite the app draws for the primary bot,
+    apps/desktop/src/components/pixel-bot.tsx), cream on the violet tile the generator supplies from
+    the platform backgrounds. Drawn on the 1024 tile in 52px cells, centred.
+    scripts/generate_icons.py reads the paths by id (MARK_LAYERS); their fills here are only a preview.
   -->
-  <path id="eye-left" fill="#150e25" d="M 368 364 A 66 66 0 1 1 368 496 A 66 66 0 1 1 368 364 Z" />
-  <path id="eye-right" fill="#150e25" d="M 656 364 A 66 66 0 1 1 656 496 A 66 66 0 1 1 656 364 Z" />
-  <path id="glint-left" fill="#ece9f3" d="M 349 384 A 21 21 0 1 1 349 426 A 21 21 0 1 1 349 384 Z" />
-  <path id="glint-right" fill="#ece9f3" d="M 637 384 A 21 21 0 1 1 637 426 A 21 21 0 1 1 637 384 Z" />
+  <rect width="1024" height="1024" rx="245" fill="#8b5cf6"/>
+  <path id="cat-body" fill="#f7f3ff" d="M252 226h52v52h-52zM720 226h52v52h-52zM252 278h104v52h-104zM668 278h104v52h-104zM252 330h520v52h-520zM200 382h104v52h-104zM356 382h468v52h-468zM200 434h52v52h-52zM304 434h520v52h-520zM200 486h156v52h-156zM408 486h208v52h-208zM668 486h156v52h-156zM200 538h156v52h-156zM408 538h208v52h-208zM668 538h156v52h-156zM200 590h260v52h-260zM564 590h260v52h-260zM200 642h624v52h-624zM304 382h52v52h-52zM252 434h52v52h-52zM356 486h52v52h-52zM616 486h52v52h-52zM356 538h52v52h-52zM616 538h52v52h-52zM460 590h52v52h-52zM512 590h52v52h-52z" />
+  <path id="cat-light" fill="#ffffff" d="M304 382h52v52h-52zM252 434h52v52h-52z" />
+  <path id="cat-shade" fill="#d8d4e4" d="M252 694h520v52h-520zM304 746h52v52h-52zM408 746h52v52h-52zM564 746h52v52h-52zM668 746h52v52h-52z" />
+  <path id="cat-mouth" fill="#3c3648" d="M460 590h104v52h-104z" />
+  <path id="cat-eyes" fill="#1a1230" d="M356 486h52v52h-52zM616 486h52v52h-52zM356 538h52v52h-52zM616 538h52v52h-52z" />
 </svg>

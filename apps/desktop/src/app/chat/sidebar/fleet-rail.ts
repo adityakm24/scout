@@ -2,7 +2,7 @@ import type { DesktopAgentRoster, DesktopConnectionKind, DesktopRegistryConnecti
 import { sortConnectionsForDisplay } from '@/lib/connection-display'
 import { sortByProfileOrder } from '@/lib/profile-order'
 
-// Pure grouping for the fleet profile rail: which gateways sit "at rest"
+// Pure grouping for the fleet profile switcher: which gateways sit "at rest"
 // beside the active one, and which agents each of them carries. Kept free of
 // React and stores so the ordering/collapse rules are unit-testable.
 
@@ -104,9 +104,4 @@ export function buildRestGroups({
   }
 
   return groups
-}
-
-/** Every square on the rest side, for the condensed-menu threshold. */
-export function countRestAgents(groups: readonly FleetGroup[]): number {
-  return groups.reduce((total, group) => total + 1 + group.named.length, 0)
 }

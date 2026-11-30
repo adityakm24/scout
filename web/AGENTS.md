@@ -38,6 +38,10 @@ desktop has no build/runtime dependency on this frontend. Details: `apps/desktop
 ## Rules
 
 - Auth: every new REST route and WS endpoint uses the same session token; never a second scheme.
+  Check credentials only through `web_server._session_credential_ok` (header, `?token=`, `/api/ws`):
+  it also admits paired phones' per-device tokens (`phone_devices.py`) and refuses the master token
+  on the tailnet-facing phone listener (`web_server_phone.py`). The master token is inlined only into
+  pages a loopback Host requested on the desktop's listener.
 - Routers are one-file-per-surface; a new surface is a new `web_routers/<surface>.py`, not a growing
   `web_server.py`.
 - Tests: Python in `tests/scout_backend/` (routers, pty bridge); JS in the `web/` vitest suite. Python

@@ -15,6 +15,12 @@ import {
   host,
   Input,
   queryClient,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Switch,
   Textarea,
   useI18n,
   useValue
@@ -29,7 +35,18 @@ import { useBots } from './i18n'
 import { displayName } from './labels'
 import { AdvancedProfileConfig, applyAdvancedConfig, emptyAdvancedState } from './profile-config'
 import { botRosterMeta, requestForBot } from './routing'
-import type { AvatarAppearance, RosterRow } from './types'
+import type { AvatarAppearance, BotMeta, RosterRow } from './types'
+
+type ComputerAccess = NonNullable<BotMeta['computerAccess']>
+
+const COMPUTER_ACCESS_LEVELS: ComputerAccess[] = ['status', 'preview', 'takeover']
+
+/** Stored level, defaulting like the backend (tools/bot_mode_policy.py): anything else reads as Preview. */
+function computerAccessOf(meta: BotMeta | null | undefined): ComputerAccess {
+  const level = meta?.computerAccess
+
+  return level && COMPUTER_ACCESS_LEVELS.includes(level) ? level : 'preview'
+}
 
 // ── edit profile dialog ──────────────────────────────────────────────────────
 
@@ -67,6 +84,8 @@ export function EditProfileDialog({ bot, open, onClose }: EditProfileDialogProps
   const [image, setImage] = useState<null | string>(appearance.image ?? null)
   const [title, setTitle] = useState(meta?.title || '')
   const [description, setDescription] = useState(bot?.description || '')
+  const [computerAccess, setComputerAccess] = useState<ComputerAccess>(computerAccessOf(meta))
+  const [chiefOfStaff, setChiefOfStaff] = useState(meta?.chiefOfStaff !== false)
   const [busy, setBusy] = useState(false)
   const [advanced, setAdvanced] = useState(false)
   const [adv, setAdv] = useState(emptyAdvancedState())
@@ -84,6 +103,8 @@ export function EditProfileDialog({ bot, open, onClose }: EditProfileDialogProps
       setImage(appearance.image ?? null)
       setTitle(meta?.title || '')
       setDescription(bot.description || '')
+      setComputerAccess(computerAccessOf(meta))
+      setChiefOfStaff(meta?.chiefOfStaff !== false)
       setBusy(false)
       setAdvanced(false)
       setAdv(emptyAdvancedState())
@@ -92,6 +113,14 @@ export function EditProfileDialog({ bot, open, onClose }: EditProfileDialogProps
 
   if (!bot) {
     return null
+  }
+
+  const isPrimary = bot.name === 'default'
+
+  const accessCopy: Record<ComputerAccess, { hint: string; label: string }> = {
+    status: { label: b.bot.computerAccessStatus, hint: b.bot.computerAccessStatusHint },
+    preview: { label: b.bot.computerAccessPreview, hint: b.bot.computerAccessPreviewHint },
+    takeover: { label: b.bot.computerAccessTakeover, hint: b.bot.computerAccessTakeoverHint }
   }
 
   const submit = async () => {
@@ -108,7 +137,10 @@ export function EditProfileDialog({ bot, open, onClose }: EditProfileDialogProps
       image,
       imageKind: image ? 'photo' : 'shape',
       title: title.trim(),
-      custom: true
+      custom: true,
+      computerAccess,
+      // The primary bot (default profile) is the one that routes; the flag means nothing on others.
+      ...(isPrimary ? { chiefOfStaff } : {})
     })
 
     // Only an explicit remote failure is an error — 'unsupported' is the
@@ -228,6 +260,33 @@ export function EditProfileDialog({ bot, open, onClose }: EditProfileDialogProps
               value={description}
             />
           )}
+          {labeled(
+            b.bot.computerAccess,
+            <div className="grid gap-1">
+              <Select onValueChange={value => setComputerAccess(value as ComputerAccess)} value={computerAccess}>
+                <SelectTrigger aria-label={b.bot.computerAccess} className="h-8 rounded-md">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {COMPUTER_ACCESS_LEVELS.map(level => (
+                    <SelectItem key={level} value={level}>
+                      {accessCopy[level].label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="m-0 text-[0.6875rem] text-(--ui-text-tertiary)">{accessCopy[computerAccess].hint}</p>
+            </div>
+          )}
+          {isPrimary ? (
+            <label className="flex items-start justify-between gap-3">
+              <span className="grid gap-0.5">
+                <span className="text-xs font-medium text-(--ui-text-secondary)">{b.bot.chiefOfStaff}</span>
+                <span className="text-[0.6875rem] text-(--ui-text-tertiary)">{b.bot.chiefOfStaffHint}</span>
+              </span>
+              <Switch aria-label={b.bot.chiefOfStaff} checked={chiefOfStaff} onCheckedChange={setChiefOfStaff} />
+            </label>
+          ) : null}
           <Button
             className="flex items-center gap-1 text-xs font-medium text-(--ui-text-tertiary) hover:text-(--ui-text-secondary)"
             onClick={() => setAdvanced(v => !v)}

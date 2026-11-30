@@ -23,8 +23,8 @@ import {
 } from '@scout/plugin-sdk'
 import { useEffect, useMemo, useState } from 'react'
 
-import { $botMeta, $lastRoster, botHandle, botRosterKey, saveBotMeta } from './data'
-import { $groupChats, GROUP_CHAT_MAX_MEMBERS, updateGroupChat } from './group-chat'
+import { $botMeta, $groupMemberLimit, $lastRoster, botHandle, botRosterKey, saveBotMeta } from './data'
+import { $groupChats, updateGroupChat } from './group-chat'
 import type { GroupChatRoom } from './group-chat'
 import {
   botGroups,
@@ -35,6 +35,7 @@ import {
   groupSessionMemberKey
 } from './group-membership'
 import { harvestStrandedGroupReply } from './group-turns'
+import { botsText, useBots } from './i18n'
 import { displayName } from './labels'
 import { botRosterMeta } from './routing'
 import type { BotMeta, RosterRow } from './types'
@@ -82,8 +83,10 @@ async function commitGroupChatRoster(group: string, previous: RosterRow[], seate
  * source of truth for remote Bots; local metadata remains a compatibility
  * projection so existing roster surfaces continue to find the room. */
 export async function setGroupChatMembers(group: string, selected: RosterRow[]) {
-  if (selected.length < 2 || selected.length > GROUP_CHAT_MAX_MEMBERS) {
-    throw new Error(`A group chat needs between 2 and ${GROUP_CHAT_MAX_MEMBERS} bots`)
+  const limit = $groupMemberLimit.get()
+
+  if (selected.length < 2 || selected.length > limit) {
+    throw new Error(botsText().group.membersOutOfRange(limit))
   }
 
   // A remote and local Bot may share a profile name.  Membership selection is
@@ -111,6 +114,14 @@ export async function setGroupChatMembers(group: string, selected: RosterRow[]) 
  *  room still gave it a turn (#91329). */
 export async function setGroupMembership(bot: RosterRow, group: string, enabled: boolean) {
   const previous = groupChatMemberBots(group, $lastRoster.get(), $botMeta.get())
+  const limit = $groupMemberLimit.get()
+
+  // The backend refuses the same join (profiles.configure); refusing here keeps local meta from
+  // seating a bot the server never will.
+  if (enabled && groupIsFull(previous, bot, limit)) {
+    throw new Error(botsText().group.groupFull(group, limit))
+  }
+
   await saveBotMeta(bot, groupMembershipPatch(botRosterMeta(bot, $botMeta.get()), group, enabled))
 
   if (!$groupChats.get()[group]) {
@@ -124,6 +135,13 @@ export async function setGroupMembership(bot: RosterRow, group: string, enabled:
   await commitGroupChatRoster(group, previous, enabled ? [...others, bot] : others)
 }
 
+/** True when `group`'s current seats leave no room for `bot` (already seated never counts as joining). */
+export function groupIsFull(seated: RosterRow[], bot: RosterRow, limit = $groupMemberLimit.get()) {
+  const key = botRosterKey(bot)
+
+  return !seated.some(member => botRosterKey(member) === key) && seated.length >= limit
+}
+
 interface GroupMemberPickerProps {
   group: string
   members: RosterRow[]
@@ -135,8 +153,10 @@ interface GroupMemberPickerProps {
  *  checklist, pre-checked with the room's current seats. Nothing is written
  *  until Save; Cancel leaves membership untouched. */
 export function GroupMemberPicker({ group, members, open, onClose }: GroupMemberPickerProps) {
+  const b = useBots()
   const allMeta: Record<string, BotMeta> = useValue($botMeta)
   const liveRoster: RosterRow[] = useValue($lastRoster)
+  const limit: number = useValue($groupMemberLimit)
 
   // Current members always stay listed, even when their source is offline
   // (ghost rows) — otherwise an offline remote member would silently drop
@@ -149,7 +169,7 @@ export function GroupMemberPicker({ group, members, open, onClose }: GroupMember
   }, [liveRoster, members])
 
   const [selected, setSelected] = useState(() => new Set(members.map(botRosterKey)))
-  const atCap = selected.size >= GROUP_CHAT_MAX_MEMBERS
+  const atCap = selected.size >= limit
 
   // Re-seed from the room only when the dialog opens: `members` is rebuilt on
   // every roster poll, so keying on it would wipe the user's picks mid-edit.
@@ -180,8 +200,13 @@ export function GroupMemberPicker({ group, members, open, onClose }: GroupMember
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>Manage members</DialogTitle>
-          <DialogDescription>{`Pick 2–${GROUP_CHAT_MAX_MEMBERS} bots for “${group}”. The room, its history and its member sessions stay as they are.`}</DialogDescription>
+          <DialogDescription>{b.group.pickMembersFor(limit, group)}</DialogDescription>
         </DialogHeader>
+        {atCap ? (
+          <p className="m-0 text-xs text-(--ui-text-tertiary)" role="status">
+            {b.group.memberLimitReached(limit)}
+          </p>
+        ) : null}
         <div className="grid max-h-80 gap-0.5 overflow-y-auto" data-testid="group-member-picker">
           {roster.map(bot => {
             const key = botRosterKey(bot)
@@ -231,7 +256,7 @@ export function GroupMemberPicker({ group, members, open, onClose }: GroupMember
           <Button onClick={onClose} variant="secondary">
             Cancel
           </Button>
-          <Button disabled={selected.size < 2 || selected.size > GROUP_CHAT_MAX_MEMBERS} onClick={() => void save()}>
+          <Button disabled={selected.size < 2 || selected.size > limit} onClick={() => void save()}>
             Save members
           </Button>
         </DialogFooter>

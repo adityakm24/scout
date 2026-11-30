@@ -57,7 +57,6 @@ import {
   finalizeUserInterruptedMessages,
   planEdit,
   planReload,
-  planRestore,
   rebindSurvivorRowIds,
   runRewindSubmit,
   type SurvivorUserRowIds
@@ -223,11 +222,6 @@ interface PromptActionsOptions {
 }
 
 /** Everything a slash handler needs about the invocation it's serving. */
-
-interface RestoreMessageTarget {
-  text?: string
-  userOrdinal?: number | null
-}
 
 export function usePromptActions({
   activeSessionId,
@@ -855,8 +849,7 @@ export function usePromptActions({
 
         applySurvivorRowIds(sessionId, survivorRowIds)
       } catch (err) {
-        // Same rollback as restoreToMessage below: applyReloadOptimistic
-        // already hid/truncated the transcript, and leaving that in place
+        // Roll back: applyReloadOptimistic already hid/truncated the transcript, and leaving that in place
         // after a rejected submit is what blanked the chat (#95745).
         updateSessionState(sessionId, state => ({
           ...state,
@@ -881,74 +874,6 @@ export function usePromptActions({
   // interrupting an idle agent can leave a stale interrupt flag that cancels the
   // fresh turn. Live/stuck turns interrupt first, and a raced "session busy"
   // response interrupts + retries through the shared busy gate.
-  const restoreToMessage = useCallback(
-    async (messageId: string, target?: RestoreMessageTarget) => {
-      // Ref, not the closure-captured prop — a rewind is destructive, so a
-      // stale target truncates a conversation the user did not ask to rewind.
-      const sessionId = activeSessionIdRef.current
-
-      if (!sessionId) {
-        throw new Error('No active session to restore.')
-      }
-
-      const messages = $messages.get()
-      const plan = planRestore(messages, messageId, target)
-
-      // The turns we're discarding may have spawned todos and background
-      // processes; they belong to the abandoned timeline, so wipe their status
-      // rows (and kill the live processes) before the fresh run repopulates.
-      clearSessionTodos(sessionId)
-      resetSessionBackground(sessionId)
-      clearPreviewArtifacts(sessionId)
-
-      // Capture before optimistic busy=true — otherwise interruptFirst is always
-      // true and idle restores wrongly interrupt (and Stop→edit misses cooldown).
-      const interruptFirst = shouldInterruptBeforeRewind({
-        busy: busyRef.current || $busy.get(),
-        sessionId
-      })
-
-      clearNotifications()
-      setMutableRef(busyRef, true)
-      setBusy(true)
-      setAwaitingResponse(true)
-      updateSessionState(sessionId, state => applyRewindOptimistic(state, plan.sourceIndex))
-
-      try {
-        const survivorRowIds = await submitRewindPrompt(
-          sessionId,
-          plan.text,
-          plan.truncateOrdinal,
-          plan.truncateMessageId,
-          interruptFirst,
-          plan.truncateRowId,
-          plan.sourceText,
-          durableRowIdsForRebind(messages)
-        )
-
-        applySurvivorRowIds(sessionId, survivorRowIds)
-      } catch (err) {
-        // The rewind never landed (e.g. the gateway stayed busy past the retry
-        // deadline). Roll the optimistic truncation back to the full original
-        // history so the UI doesn't desync from what's persisted — leaving it
-        // truncated is what made subsequent sends look duplicative.
-        setMutableRef(busyRef, false)
-        setBusy(false)
-        setAwaitingResponse(false)
-        updateSessionState(sessionId, state => ({
-          ...state,
-          busy: false,
-          awaitingResponse: false,
-          turnLive: false,
-          turnStartedAt: null,
-          messages
-        }))
-        throw err
-      }
-    },
-    [activeSessionIdRef, applySurvivorRowIds, busyRef, submitRewindPrompt, updateSessionState]
-  )
-
   const editMessage = useCallback(
     async (edited: AppendMessage) => {
       // Ref, not the closure-captured prop — an edit rewinds and resubmits, so
@@ -969,7 +894,7 @@ export function usePromptActions({
       resetSessionBackground(sessionId)
       clearPreviewArtifacts(sessionId)
 
-      // Before optimistic busy=true — see restoreToMessage (#83855).
+      // Before optimistic busy=true: interrupting a live turn first is what lets a rewind land (#83855).
       const interruptFirst = shouldInterruptBeforeRewind({
         busy: busyRef.current || $busy.get(),
         sessionId
@@ -1110,7 +1035,6 @@ export function usePromptActions({
     handleThreadMessagesChange,
     injectHiddenPrompt,
     reloadFromMessage,
-    restoreToMessage,
     redirectPrompt,
     /** @deprecated Use `redirectPrompt` — this is an active-turn redirect, not tool steer. */
     steerPrompt: redirectPrompt,

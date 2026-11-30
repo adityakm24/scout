@@ -33,7 +33,7 @@ interface EditorShellProps {
   title: string
 }
 
-function EditorShell({ children, description, disabled = false, onClose, onSave, title }: EditorShellProps) {
+export function EditorShell({ children, description, disabled = false, onClose, onSave, title }: EditorShellProps) {
   const { t } = useI18n()
   const copy = t.agentPanel.persona
   const [saving, setSaving] = useState(false)
@@ -72,37 +72,114 @@ function EditorShell({ children, description, disabled = false, onClose, onSave,
   )
 }
 
-/** SOUL.md as one document: the agent's personality and voice. */
-export function SoulEditor({
+/** The agent's standing instructions as one document: who it is, how it works, how it talks. */
+export function InstructionsEditor({
   initial,
   onClose,
   onSave
 }: {
   initial: string
   onClose: () => void
-  onSave: (soul: string) => Promise<void>
+  onSave: (instructions: string) => Promise<void>
 }) {
   const { t } = useI18n()
   const copy = t.agentPanel.persona
-  const [soul, setSoul] = useState(initial)
+  const [text, setText] = useState(initial)
 
   return (
     <EditorShell
-      description={`${copy.soulCaption}. ${copy.appliesToNewChats}`}
+      description={`${copy.instructionsCaption}. ${copy.appliesToNewChats}`}
       onClose={onClose}
-      onSave={() => onSave(soul)}
-      title={copy.soul}
+      onSave={() => onSave(text)}
+      title={copy.instructions}
     >
       <Textarea
-        className="min-h-72 font-mono text-[0.8125rem] leading-relaxed"
-        onChange={event => setSoul(event.target.value)}
-        value={soul}
+        className="min-h-72 text-[0.8125rem] leading-relaxed"
+        onChange={event => setText(event.target.value)}
+        value={text}
       />
     </EditorShell>
   )
 }
 
-/** MEMORY.md / USER.md as the entry list the memory tool keeps, inside the same character budget. */
+interface FactRow {
+  label: string
+  value: string
+}
+
+/** Facts about the user as label / value rows ("Name" — "Ada"), the way Contacts lists a card. */
+export function AboutYouEditor({
+  initial,
+  onClose,
+  onSave
+}: {
+  initial: FactRow[]
+  onClose: () => void
+  onSave: (facts: FactRow[]) => Promise<void>
+}) {
+  const { t } = useI18n()
+  const copy = t.agentPanel.persona
+  const [facts, setFacts] = useState<FactRow[]>(() => (initial.length ? initial : [{ label: '', value: '' }]))
+
+  const update = (index: number, patch: null | Partial<FactRow>) =>
+    setFacts(current =>
+      patch === null
+        ? current.filter((_, i) => i !== index)
+        : current.map((fact, i) => (i === index ? { ...fact, ...patch } : fact))
+    )
+
+  return (
+    <EditorShell
+      description={`${copy.userCaption}. ${copy.appliesToNewChats}`}
+      onClose={onClose}
+      onSave={() => onSave(facts)}
+      title={copy.user}
+    >
+      <div className="flex max-h-[50vh] flex-col overflow-y-auto rounded-xl bg-(--ui-bg-secondary)">
+        {facts.map((fact, index) => (
+          <div
+            className="group flex items-center gap-2 border-b border-(--ui-stroke-quaternary) px-3 py-1.5 last:border-b-0"
+            key={index}
+          >
+            <input
+              aria-label={copy.labelPlaceholder}
+              className="w-28 shrink-0 bg-transparent text-[0.8125rem] text-(--ui-text-secondary) outline-none placeholder:text-(--ui-text-quaternary)"
+              onChange={event => update(index, { label: event.target.value })}
+              placeholder={copy.labelPlaceholder}
+              value={fact.label}
+            />
+            <input
+              aria-label={copy.valuePlaceholder}
+              className="min-w-0 flex-1 bg-transparent text-[0.8125rem] text-foreground outline-none placeholder:text-(--ui-text-quaternary)"
+              onChange={event => update(index, { value: event.target.value })}
+              placeholder={copy.valuePlaceholder}
+              value={fact.value}
+            />
+            <button
+              aria-label={copy.removeEntry}
+              className="grid size-6 shrink-0 place-items-center rounded-full text-(--ui-text-tertiary) opacity-0 transition-opacity hover:bg-(--chrome-action-hover) hover:text-foreground group-focus-within:opacity-100 group-hover:opacity-100"
+              onClick={() => update(index, null)}
+              type="button"
+            >
+              <Codicon name="close" size="0.75rem" />
+            </button>
+          </div>
+        ))}
+      </div>
+      <Button
+        className="self-start"
+        onClick={() => setFacts(current => [...current, { label: '', value: '' }])}
+        size="sm"
+        variant="ghost"
+      >
+        <Codicon name="add" />
+        {copy.addFact}
+      </Button>
+    </EditorShell>
+  )
+}
+
+/** An older backend's MEMORY.md as the entry list its memory tool keeps, inside its character budget. */
 export function MemoryEditor({
   caption,
   initial,

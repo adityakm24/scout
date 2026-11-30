@@ -21,8 +21,6 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as I18nModule from './i18n'
 import type { RosterRow } from './types'
 
-// These cover Bot Mode itself, which ships switched off for now.
-vi.mock('./availability', () => ({ BOTS_AVAILABLE: true }))
 
 const { openBotCanonicalChat, onEvent } = vi.hoisted(() => ({
   onEvent: vi.fn((_type: string, listener: (event: { payload?: unknown }) => void) => {
@@ -74,7 +72,7 @@ vi.mock('./canonical-chat', () => ({
 vi.mock('./chat-empty', () => ({ BotChatEmpty: () => null }))
 vi.mock('./relay', () => ({ startBotRelay: vi.fn(), stopBotRelay: vi.fn() }))
 vi.mock('./session-sweep', () => ({ startHideSweepScheduler: vi.fn() }))
-vi.mock('./cron', () => ({ bindProfileSync: () => () => undefined, RoutinesPane: () => null }))
+vi.mock('./profile-sync', () => ({ bindProfileSync: () => () => undefined }))
 vi.mock('./screen-autoraise', () => ({ startScreenAutoRaise: vi.fn(() => () => undefined) }))
 vi.mock('./hygiene', () => ({ annotateOrphanedGroupChatMembers: () => ({ changed: false, rooms: {} }) }))
 vi.mock('./group-chat', async () => {

@@ -8,7 +8,7 @@
  */
 
 import { useStore } from '@nanostores/react'
-import { type ComponentProps, lazy, memo, type ReactNode, Suspense, useMemo } from 'react'
+import { lazy, memo, type ReactNode, Suspense, useMemo } from 'react'
 import { Navigate, Route, Routes, useParams } from 'react-router'
 
 import { ContribBoundary, ContribRender } from '@/contrib/react/boundary'
@@ -20,7 +20,6 @@ import { $activeGatewayProfile } from '@/store/profile'
 import { $freshDraftReady, $gatewayState } from '@/store/session'
 
 import { ChatView } from '../chat'
-import { ChatSidebar } from '../chat/sidebar'
 import { TerminalPaneChrome } from '../right-sidebar/terminal/chrome'
 import { contributedRoutes, NEW_CHAT_ROUTE, ROUTES_AREA, sessionRoute } from '../routes'
 import { useStatusSnapshot } from '../shell/hooks/use-status-snapshot'
@@ -29,9 +28,9 @@ import { ModelMenuPanel } from '../shell/model-menu-panel'
 import { ReasoningMenuPanel } from '../shell/reasoning-menu-panel'
 import { StatusbarControls } from '../shell/statusbar-controls'
 
-import { latestChatActions, latestSidebarActions } from './latest-actions'
+import { latestChatActions } from './latest-actions'
 import { setStatusbarItemGroup, useStatusbarContributions } from './panes'
-import type { SidebarActions, WiringActions } from './types'
+import type { WiringActions } from './types'
 
 // Same lazy-view split as DesktopController — pages load on demand. The
 // full-page views the workspace route table mounts live here; overlay views
@@ -45,18 +44,6 @@ export function LegacySessionRedirect() {
   return <Navigate replace to={sessionId ? sessionRoute(sessionId) : NEW_CHAT_ROUTE} />
 }
 
-export const SidebarSurface = memo(function SidebarSurface({
-  actions,
-  currentView
-}: {
-  actions: SidebarActions
-  currentView: ComponentProps<typeof ChatSidebar>['currentView']
-}) {
-  const latestActions = useMemo(() => latestSidebarActions(actions), [actions])
-
-  return <ChatSidebar currentView={currentView} {...latestActions} />
-})
-
 export const TerminalSurface = memo(function TerminalSurface() {
   return (
     <div className="relative flex h-full min-h-0 flex-col overflow-hidden bg-(--ui-terminal-surface-background)">
@@ -67,7 +54,7 @@ export const TerminalSurface = memo(function TerminalSurface() {
 
 /** Owns the statusbar's own data hooks (status snapshot poll, contributed
  *  items) so its 15s refresh — and any statusbar-only churn — re-renders the
- *  bar alone, never the chat/sidebar/terminal. */
+ *  bar alone, never the chat/terminal. */
 export const StatusbarSurface = memo(function StatusbarSurface({
   actions,
   agentsOpen,

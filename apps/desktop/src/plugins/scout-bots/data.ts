@@ -608,6 +608,22 @@ export async function migrateBotMeta(storage: BotMetaStorage | undefined = getPl
  *  Gates every SOUL.md protocol append below. */
 export let serverInjectsProtocol = false
 
+/** Seats per group chat when the backend predates `group_member_limit`. */
+export const GROUP_MEMBER_LIMIT_DEFAULT = 6
+/** The most seats any room engine is sized for, whatever config.yaml says (tools/bot_mode_policy.py). */
+export const GROUP_MEMBER_CEILING = 12
+
+/** A backend-reported seat cap, clamped like the backend clamps `bot_mode.max_group_members`. */
+export function normalizeGroupMemberLimit(raw: unknown): number {
+  const value = typeof raw === 'number' ? raw : Number.NaN
+
+  return Number.isInteger(value) ? Math.min(Math.max(value, 2), GROUP_MEMBER_CEILING) : GROUP_MEMBER_LIMIT_DEFAULT
+}
+
+/** Bots one group chat may seat, as the active backend enforces it (profiles.list
+ *  `group_member_limit`, from config.yaml `bot_mode.max_group_members`). */
+export const $groupMemberLimit = atom<number>(GROUP_MEMBER_LIMIT_DEFAULT)
+
 /** A `profiles.list` answer as Bot Mode consumes it, plus the fields the
  *  multi-source merge and the roster query stamp on afterwards. Not in
  *  types.ts: this is the query-cache envelope around RosterRow, not a domain
@@ -615,6 +631,8 @@ export let serverInjectsProtocol = false
 interface RosterSnapshot {
   /** Newer backends inject the teammate protocol into the system prompt. */
   bot_mode_protocol?: boolean
+  /** Seats per group chat the backend enforces. */
+  group_member_limit?: number
   /** Time the request was ISSUED, the conservative bound mergeServerMeta wants. */
   fetchedAt?: number
   primaryConnectionId?: string
@@ -684,6 +702,7 @@ async function fetchRosterSnapshot(activeConnectionId: null | string | undefined
   // session's system prompt (agent.bot_mode_protocol) — SOUL.md must not
   // carry a second copy. Older gateways lack the flag: keep appending.
   serverInjectsProtocol = Boolean(local?.bot_mode_protocol)
+  $groupMemberLimit.set(normalizeGroupMemberLimit(local?.group_member_limit))
 
   // Multi-source desktops (scout-agent #86875) also expose the union
   // agent roster across every registered connection. Merge agents from

@@ -101,7 +101,6 @@ interface HarnessHandle {
   cancelRun: () => Promise<void>
   editMessage: (edited: Parameters<ReturnType<typeof usePromptActions>['editMessage']>[0]) => Promise<void>
   reloadFromMessage: (parentId: null | string) => Promise<void>
-  restoreToMessage: (messageId: string, target?: { text?: string; userOrdinal?: number | null }) => Promise<void>
   redirectPrompt: (text: string) => Promise<boolean>
   /** @deprecated Use `redirectPrompt`. */
   steerPrompt: (text: string) => Promise<boolean>
@@ -225,8 +224,6 @@ function Harness({
         act(async () => actions.editMessage(...args)) as Promise<void>,
       reloadFromMessage: (...args: Parameters<typeof actions.reloadFromMessage>) =>
         act(async () => actions.reloadFromMessage(...args)) as Promise<void>,
-      restoreToMessage: (...args: Parameters<typeof actions.restoreToMessage>) =>
-        act(async () => actions.restoreToMessage(...args)) as Promise<void>,
       redirectPrompt: (...args: Parameters<typeof actions.redirectPrompt>) =>
         act(async () => actions.redirectPrompt(...args)) as Promise<boolean>,
       steerPrompt: (...args: Parameters<typeof actions.steerPrompt>) =>
@@ -239,7 +236,6 @@ function Harness({
     actions.cancelRun,
     actions.editMessage,
     actions.reloadFromMessage,
-    actions.restoreToMessage,
     actions.redirectPrompt,
     actions.steerPrompt,
     actions.submitText,
@@ -2662,174 +2658,6 @@ describe('usePromptActions redirectPrompt', () => {
     expect(calls[1]?.params).toEqual({ session_id: STORED_SESSION_ID, source: 'desktop', omit_messages: true })
     expect(calls[2]?.params).toEqual({ session_id: RECOVERED_SESSION_ID, text: 'reconnect nudge' })
     expect(handle!.activeSessionIdRef.current).toBe(RECOVERED_SESSION_ID)
-  })
-})
-
-describe('usePromptActions restoreToMessage', () => {
-  beforeEach(() => {
-    $busy.set(false)
-    $messages.set([
-      { id: 'u1', role: 'user', parts: [textPart('first prompt')] },
-      { id: 'a1', role: 'assistant', parts: [textPart('first answer')] },
-      { id: 'u2', role: 'user', parts: [textPart('second prompt')] },
-      { id: 'a2', role: 'assistant', parts: [textPart('second answer')] }
-    ])
-  })
-
-  afterEach(() => {
-    cleanup()
-    $busy.set(false)
-    $messages.set([])
-    vi.restoreAllMocks()
-  })
-
-  it('rewinds to the target user turn and resubmits its text', async () => {
-    const requestGateway = vi.fn(async () => ({}) as never)
-    let lastState: Record<string, unknown> = {}
-
-    let handle: HarnessHandle | null = null
-    await actRender(
-      <Harness
-        onReady={h => (handle = h)}
-        onSeedState={state => (lastState = state)}
-        refreshSessions={async () => undefined}
-        requestGateway={requestGateway}
-        seedMessages={$messages.get()}
-      />
-    )
-
-    await handle!.restoreToMessage('u1')
-
-    // Ordinal 0 = "truncate before the first visible user message": the gateway
-    // drops that turn and everything after, then runs the same text again.
-    expect(requestGateway).toHaveBeenCalledWith(
-      'prompt.submit',
-      {
-        session_id: RUNTIME_SESSION_ID,
-        text: 'first prompt',
-        confirm_truncate: true,
-        truncate_before_message_id: 'u1',
-        confirm_empty_truncate: true
-      },
-      1_800_000
-    )
-    expect((lastState.messages as { id: string }[]).map(m => m.id)).toEqual(['u1'])
-    expect(lastState.busy).toBe(true)
-  })
-
-  it('rethrows gateway failures and clears the busy flags for the dialog to surface', async () => {
-    const requestGateway = vi.fn(async () => {
-      throw new Error('gateway exploded')
-    })
-
-    let lastState: Record<string, unknown> = {}
-    let handle: HarnessHandle | null = null
-
-    await actRender(
-      <Harness
-        onReady={h => (handle = h)}
-        onSeedState={state => (lastState = state)}
-        refreshSessions={async () => undefined}
-        requestGateway={requestGateway}
-      />
-    )
-
-    await expect(handle!.restoreToMessage('u2')).rejects.toThrow('gateway exploded')
-    expect(lastState.busy).toBe(false)
-  })
-
-  it('interrupts the live turn and retries past "session busy" when reverting mid-stream', async () => {
-    $busy.set(true)
-
-    let submitAttempts = 0
-
-    const requestGateway = vi.fn(async (method: string) => {
-      if (method === 'prompt.submit') {
-        submitAttempts += 1
-
-        // The cooperative interrupt hasn't wound the turn down yet on the first
-        // try; the second attempt lands once the gateway reports idle.
-        if (submitAttempts === 1) {
-          throw new Error('session busy')
-        }
-      }
-
-      return {} as never
-    })
-
-    let handle: HarnessHandle | null = null
-    await actRender(
-      <Harness
-        onReady={h => (handle = h)}
-        refreshSessions={async () => undefined}
-        requestGateway={requestGateway}
-        seedMessages={$messages.get()}
-      />
-    )
-
-    await handle!.restoreToMessage('u1')
-
-    expect(requestGateway).toHaveBeenCalledWith('session.interrupt', { session_id: RUNTIME_SESSION_ID })
-    expect(submitAttempts).toBe(2)
-    expect(requestGateway).toHaveBeenCalledWith(
-      'prompt.submit',
-      {
-        session_id: RUNTIME_SESSION_ID,
-        text: 'first prompt',
-        confirm_truncate: true,
-        truncate_before_message_id: 'u1',
-        confirm_empty_truncate: true
-      },
-      1_800_000
-    )
-  })
-
-  it('rejects non-user targets and unknown ids without touching the gateway', async () => {
-    const requestGateway = vi.fn(async () => ({}) as never)
-
-    let handle: HarnessHandle | null = null
-    await actRender(
-      <Harness onReady={h => (handle = h)} refreshSessions={async () => undefined} requestGateway={requestGateway} />
-    )
-
-    await expect(handle!.restoreToMessage('a1')).rejects.toThrow()
-    await expect(handle!.restoreToMessage('missing')).rejects.toThrow()
-
-    expect(requestGateway).not.toHaveBeenCalled()
-  })
-
-  it('uses the clicked runtime user ordinal when the rendered message id is stale', async () => {
-    const requestGateway = vi.fn(async () => ({}) as never)
-
-    let lastState: Record<string, unknown> = {}
-    let handle: HarnessHandle | null = null
-    await actRender(
-      <Harness
-        onReady={h => (handle = h)}
-        onSeedState={state => (lastState = state)}
-        refreshSessions={async () => undefined}
-        requestGateway={requestGateway}
-        seedMessages={$messages.get()}
-      />
-    )
-
-    await handle!.restoreToMessage('runtime-user-id-not-in-store', {
-      text: 'first prompt',
-      userOrdinal: 0
-    })
-
-    expect(requestGateway).toHaveBeenCalledWith(
-      'prompt.submit',
-      {
-        session_id: RUNTIME_SESSION_ID,
-        text: 'first prompt',
-        confirm_truncate: true,
-        truncate_before_message_id: 'u1',
-        confirm_empty_truncate: true
-      },
-      1_800_000
-    )
-    expect((lastState.messages as { id: string }[]).map(m => m.id)).toEqual(['u1'])
   })
 })
 
@@ -5609,29 +5437,6 @@ describe('usePromptActions stale-closure session routing', () => {
     )
     expect(updated).toContain(RUNTIME_SESSION_B)
     expect(updated).not.toContain(RUNTIME_SESSION_ID)
-  })
-
-  it('restores a checkpoint in the CURRENT session, not the stale closure session', async () => {
-    const requestGateway = vi.fn(async () => ({}) as never) as unknown as GatewayMock
-
-    const { handle, updated } = await renderWithStaleClosure(requestGateway, [
-      { id: 'u1', parts: [textPart('first prompt')], role: 'user', timestamp: 0 },
-      { id: 'a1', parts: [textPart('first reply')], role: 'assistant', timestamp: 1 },
-      { id: 'u2', parts: [textPart('second prompt')], role: 'user', timestamp: 2 }
-    ])
-
-    await handle.restoreToMessage('u2')
-
-    // A rewind is destructive; the optimistic truncation must also be applied
-    // to the session that actually receives the rewind.
-    expect(updated).toContain(RUNTIME_SESSION_B)
-    expect(updated).not.toContain(RUNTIME_SESSION_ID)
-
-    for (const [, params] of gatewayCalls(requestGateway)) {
-      if (params && 'session_id' in params) {
-        expect(params.session_id).toBe(RUNTIME_SESSION_B)
-      }
-    }
   })
 
   it('edits a message in the CURRENT session, not the stale closure session', async () => {

@@ -11,34 +11,11 @@
  */
 
 import * as sdk from '@scout/plugin-sdk'
-import {
-  atom,
-  Button,
-  cn,
-  Codicon,
-  ConfirmDialog,
-  CopyButton,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  host,
-  Input,
-  queryClient,
-  relativeTime,
-  RowButton,
-  Tip,
-  ToggleRow,
-  useI18n,
-  useValue
-} from '@scout/plugin-sdk'
+import { atom, Button, cn, Codicon, ConfirmDialog, CopyButton, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, host, Input, isBackfilledFacePng, queryClient, relativeTime, RowButton, Tip, ToggleRow, useI18n, useValue } from '@scout/plugin-sdk'
 import type { ClipboardEvent, DragEvent, ReactNode } from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { avatarColor, botAppearance, BotFace } from './avatar'
-import { isBackfilledFacePng } from './avatar-image'
 import {
   $botMeta,
   $lastRoster,
@@ -569,6 +546,8 @@ interface GroupChatWorkspaceProps {
 
 export function GroupChatWorkspace({ group, members, onBack, visible = true }: GroupChatWorkspaceProps) {
   const b = useBots()
+  // The room is the whole screen on a phone (core's phone shell renders this workspace).
+  const onPhone = sdk.IS_PHONE === true
   const rooms: Record<string, GroupChatRoom> = useValue($groupChats)
   const allMeta: Record<string, BotMeta> = useValue($botMeta)
 
@@ -594,26 +573,12 @@ export function GroupChatWorkspace({ group, members, onBack, visible = true }: G
   }
 
   const draft = composerDraft.main || ''
-  const replyDrafts = composerDraft.replies || {}
-  const replyThread = composerDraft.activeReplyThread || null
   const pendingImages = composerDraft.pendingAttachments || {}
 
   const setDraft = (value: GroupDraftSetter<string>) =>
     updateComposerDraft(current => ({
       ...current,
       main: typeof value === 'function' ? value(current.main || '') : value
-    }))
-
-  const setReplyDrafts = (value: GroupDraftSetter<Record<string, string>>) =>
-    updateComposerDraft(current => ({
-      ...current,
-      replies: typeof value === 'function' ? value(current.replies || {}) : value
-    }))
-
-  const setReplyThread = (value: GroupDraftSetter<null | string>) =>
-    updateComposerDraft(current => ({
-      ...current,
-      activeReplyThread: typeof value === 'function' ? value(current.activeReplyThread || null) : value
     }))
 
   const setPendingImages = (value: GroupDraftSetter<Record<string, Attachment[]>>) =>
@@ -735,7 +700,7 @@ export function GroupChatWorkspace({ group, members, onBack, visible = true }: G
     }
 
     event.preventDefault()
-    void filesToGroupAttachments(files).then(picked => addImages(replyThread, picked))
+    void filesToGroupAttachments(files).then(picked => addImages(null, picked))
   }
 
   // Collapsible Activity view: collapsed by default — opening it is always an
@@ -756,70 +721,84 @@ export function GroupChatWorkspace({ group, members, onBack, visible = true }: G
   const memberNames =
     members.map(b => displayName(b, botRosterMeta(b, allMeta))).join(', ') || 'No bots in this group chat'
 
+  // iMessage-style header: the members' faces stacked over the room name, centred. The name opens
+  // the group's settings (rename, picture, members); disbanding stays one quiet icon away.
+  // A phone's own header carries Back and the pencil in these two corners; the room keeps its
+  // face and name between them, and disbanding stays on the desktop.
   const header = (
-    <div className="flex items-center gap-2 px-2.5 pt-2.5 pb-2">
-      <Button onClick={() => (onBack ? onBack() : $groupChatWorkspace.set(null))} size="sm" variant="ghost">
-        Back
-      </Button>
-      {/* Room picture (set via Group settings) leads the title when present. */}
-      {room.image ? (
-        <img
-          alt=""
-          className="size-6 shrink-0 rounded-md object-cover ring-1 ring-(--ui-stroke-secondary)"
-          src={room.image}
-        />
+    <div className="grid grid-cols-[auto_1fr_auto] items-center gap-2 px-2.5 pt-2 pb-1.5">
+      {onPhone ? (
+        <span />
       ) : (
-        <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-(--chrome-action-hover) text-(--ui-text-tertiary)">
-          <Codicon name="organization" />
-        </span>
+        <Tip label="Back">
+          <Button
+            aria-label="Back"
+            className="text-(--ui-accent)"
+            onClick={() => (onBack ? onBack() : $groupChatWorkspace.set(null))}
+            size="sm"
+            variant="ghost"
+          >
+            <Codicon name="chevron-left" />
+          </Button>
+        </Tip>
       )}
-      <div className="min-w-0 flex-1 truncate text-sm font-semibold">{group}</div>
       <Tip label={memberNames}>
-        <span
-          aria-label={availabilityLabel}
-          className={cn(
-            'shrink-0 text-[0.65rem] text-(--ui-text-quaternary)',
-            members.length > 0 && availableMembers < members.length && 'text-amber-600 dark:text-amber-300'
-          )}
-        >
-          {members.length > 0 && availableMembers < members.length
-            ? availabilityLabel
-            : b.group.memberCount(members.length)}
-        </span>
-      </Tip>
-      <Tip label={b.group.settingsHint(group)}>
-        <Button
+        <RowButton
           aria-label={b.group.settingsLabel(group)}
-          className="shrink-0 text-(--ui-text-tertiary) hover:text-foreground"
+          className="flex min-w-0 flex-col items-center gap-0.5 justify-self-center rounded-xl px-3 py-1 transition-colors hover:bg-(--chrome-action-hover)"
           onClick={() => setSettingsOpen(true)}
-          size="sm"
-          variant="ghost"
         >
-          <Codicon name="gear" />
-        </Button>
+          {room.image ? (
+            <img alt="" className="size-9 rounded-full object-cover" src={room.image} />
+          ) : (
+            <span className="flex items-center -space-x-2.5">
+              {members.slice(0, 3).map(member => {
+                const look = botAppearance(member.name, botRosterMeta(member, allMeta))
+                const photo = look.image && !isBackfilledFacePng(look.image) ? look.image : null
+
+                return (
+                  <span
+                    className="grid size-9 place-items-center rounded-full bg-(--ui-bg-secondary) ring-2 ring-(--background)"
+                    key={`${member.connectionId || ''}:${member.name}`}
+                  >
+                    <BotFace
+                      color={avatarColor(look.color, member.name)}
+                      image={photo}
+                      name={member.name}
+                      shape={look.shape}
+                      size={24}
+                    />
+                  </span>
+                )
+              })}
+            </span>
+          )}
+          <span className="flex max-w-full items-center gap-0.5 text-[0.75rem] font-medium text-foreground">
+            <span className="truncate">{group}</span>
+            <Codicon className="shrink-0 text-[0.6rem] text-(--ui-text-quaternary)" name="chevron-right" />
+          </span>
+          {members.length > 0 && availableMembers < members.length ? (
+            <span aria-label={availabilityLabel} className="text-[0.625rem] text-amber-600 dark:text-amber-300">
+              {availabilityLabel}
+            </span>
+          ) : null}
+        </RowButton>
       </Tip>
-      <Tip label="Manage members">
-        <Button
-          aria-label="Manage group members"
-          className="shrink-0 text-(--ui-text-tertiary) hover:text-foreground"
-          onClick={() => setMemberPickerOpen(true)}
-          size="sm"
-          variant="ghost"
-        >
-          <Codicon name="organization" />
-        </Button>
-      </Tip>
-      <Tip label={b.group.disbandHint(group)}>
-        <Button
-          aria-label={b.group.disbandLabel(group)}
-          className="shrink-0 text-(--ui-text-tertiary) hover:text-destructive"
-          onClick={() => setConfirmDisband(true)}
-          size="sm"
-          variant="ghost"
-        >
-          <Codicon name="trash" />
-        </Button>
-      </Tip>
+      {onPhone ? (
+        <span />
+      ) : (
+        <Tip label={b.group.disbandHint(group)}>
+          <Button
+            aria-label={b.group.disbandLabel(group)}
+            className="text-(--ui-text-quaternary) hover:text-destructive"
+            onClick={() => setConfirmDisband(true)}
+            size="sm"
+            variant="ghost"
+          >
+            <Codicon name="trash" />
+          </Button>
+        </Tip>
+      )}
     </div>
   )
 
@@ -958,47 +937,20 @@ export function GroupChatWorkspace({ group, members, onBack, visible = true }: G
       }
     }))
 
-    // Main composer = START A NEW THREAD with the whole group (Slack shape).
-    // Full descriptors ride into the turn loop: remote members keep their
-    // connection fields so their turns route to their own machines.
-    const minted = sendToGroupChat(group, memberDescriptors(), text, null, images)
+    // The room reads as one conversation (iMessage shape): a send continues the latest thread so
+    // the bots keep the context they were just using; an empty room starts the first one. Full
+    // descriptors ride into the turn loop: remote members keep their connection fields so their
+    // turns route to their own machines.
+    const lastEntry = room.log.at(-1)
+    const minted = sendToGroupChat(
+      group,
+      memberDescriptors(),
+      text,
+      lastEntry ? groupThreadOf(lastEntry) : null,
+      images
+    )
 
     if (!minted) {
-      const restored = restoreGroupComposerDraft(composerKeyRef.current, cleared.revision, before)
-
-      if (restored) {
-        setComposerDraft(restored)
-      }
-    }
-  }
-
-  const submitReply = (thread: string) => {
-    const text = (replyDrafts[thread] || '').trim()
-    const images = imagesFor(thread)
-
-    if (!text && !images.length) {
-      return
-    }
-
-    const before = groupComposerDraftSnapshot(composerKeyRef.current)
-
-    const cleared = updateComposerDraft(current => ({
-      ...current,
-      pendingAttachments: {
-        ...(current.pendingAttachments || {}),
-        [thread]: []
-      },
-      replies: {
-        ...(current.replies || {}),
-        [thread]: ''
-      }
-    }))
-
-    // Reply box = CONTINUE this thread; the member turns it triggers are
-    // scoped to it.
-    const sent = sendToGroupChat(group, memberDescriptors(), text, thread, images)
-
-    if (!sent) {
       const restored = restoreGroupComposerDraft(composerKeyRef.current, cleared.revision, before)
 
       if (restored) {
@@ -1084,25 +1036,22 @@ export function GroupChatWorkspace({ group, members, onBack, visible = true }: G
       return
     }
 
-    const seed = (current: string) =>
-      current.includes(`@${tag}`) ? current : `@${tag} ${current}`.replace(/\s+$/, ' ')
-
-    const thread = groupThreadOf(entry)
-
-    if (replyThread === thread) {
-      setReplyDrafts(prev => ({
-        ...prev,
-        [thread]: seed(prev[thread] || '')
-      }))
-    } else {
-      setDraft(seed)
-    }
+    setDraft(current => (current.includes(`@${tag}`) ? current : `@${tag} ${current}`.replace(/\s+$/, ' ')))
   }
 
-  // One log entry, rendered exactly as before conversation folding existed.
+  // Who said an entry, for grouping consecutive bubbles from the same speaker.
+  const speakerOf = (entry: GroupMessage | undefined) =>
+    entry ? `${entry.from.kind}:${entry.from.name}:${entry.from.source || ''}` : ''
+
+  // One log entry as an iMessage bubble: yours on the right in the sent colour, a bot's on the
+  // left in grey with its face beside the LAST bubble of a run and its name above the FIRST.
   const renderEntry = (entry: GroupMessage, index: number) => {
     const isUser = entry.from.kind === 'user'
     const meta = groupTranscriptSpeakerMeta(entry, members, allMeta)
+    const previous = room.log[index - 1]
+    const next = room.log[index + 1]
+    const firstOfRun = speakerOf(previous) !== speakerOf(entry)
+    const lastOfRun = speakerOf(next) !== speakerOf(entry)
 
     // Match this speaker back to its member descriptor so display
     // names and disambiguating handles come from the roster (the
@@ -1130,11 +1079,9 @@ export function GroupChatWorkspace({ group, members, onBack, visible = true }: G
 
     // Clicked: append the gateway name so same-named agents on
     // two connections are tellable apart on demand.
-    const label = isUser
-      ? b.group.you
-      : revealed
-        ? `${display}${entry.from.source ? `-${entry.from.source}` : ''} (@${botHandle(entry.from.name, member || undefined)})`
-        : display
+    const label = revealed
+      ? `${display}${entry.from.source ? `-${entry.from.source}` : ''} (@${botHandle(entry.from.name, member || undefined)})`
+      : display
 
     // Speaker avatar: same appearance pipeline as the roster
     // (custom image/pet, else deterministic shape+color face).
@@ -1144,102 +1091,139 @@ export function GroupChatWorkspace({ group, members, onBack, visible = true }: G
     const image = appearance?.image ?? null
     const photo = Boolean(image && !isBackfilledFacePng(image))
 
+    // Bots address the person as "@user"; on screen that is simply "you".
+    const text = isUser
+      ? entry.text
+      : entry.text.replace(/(^|\n\s*)@user\b/g, '$1You').replace(/([\s(])@user\b/g, '$1you')
+
+    // A gap of a quarter hour or more gets a centred time, like Messages.
+    const showTime = !previous || entry.at - previous.at >= 15 * 60 * 1000
+
     return (
-      <div
-        className={cn(
-          'group flex items-start gap-2',
-          isUser ? 'rounded-md bg-(--chrome-action-hover) px-2 py-1.5' : 'px-2 py-1'
-        )}
-        key={entryKey}
-      >
-        {appearance ? (
-          <div className="mt-0.5 shrink-0">
-            <BotFace
-              color={avatarColor(appearance.color, entry.from.name)}
-              image={photo ? image : null}
-              name={entry.from.name}
-              shape={appearance.shape}
-              size={24}
-            />
+      <div className="grid gap-0.5" key={entryKey}>
+        {showTime ? (
+          <div className="pt-3 pb-1 text-center text-[0.6875rem] text-(--ui-text-quaternary)">
+            {relativeTime(entry.at)}
           </div>
         ) : null}
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            {isUser ? (
-              <span className="text-[0.7rem] font-semibold text-foreground">{label}</span>
-            ) : (
-              <Tip label={revealed ? 'Hide full handle' : 'Show full handle'}>
-                <Button
-                  className="text-left text-[0.7rem] font-semibold text-(--ui-accent)"
-                  onClick={() => setRevealedSpeaker(revealed ? null : entryKey)}
-                  size="inline"
-                  variant="text"
-                >
-                  {label}
-                </Button>
-              </Tip>
-            )}
-            <span className="text-[0.625rem] text-(--ui-text-quaternary)">{relativeTime(entry.at)}</span>
-            {entry.text.trim() || !isUser ? (
-              <div className="ml-auto flex shrink-0 items-center gap-0.5 opacity-0 pointer-events-none group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
-                {isUser ? null : (
-                  <Tip label={`Reply to @${replyMentionTag(entry, member)}`}>
-                    <Button
-                      aria-label={`Reply to ${display}`}
-                      className="text-(--ui-text-tertiary) hover:text-foreground"
-                      onClick={() => replyToMember(entry, member)}
-                      size="icon"
-                      variant="ghost"
-                    >
-                      <Codicon name="reply" />
-                    </Button>
-                  </Tip>
+        {!isUser && firstOfRun ? (
+          <Tip label={revealed ? 'Hide full handle' : 'Show full handle'}>
+            <Button
+              className="ml-11 w-fit text-left text-[0.6875rem] font-normal text-(--ui-text-tertiary)"
+              onClick={() => setRevealedSpeaker(revealed ? null : entryKey)}
+              size="inline"
+              variant="text"
+            >
+              {label}
+            </Button>
+          </Tip>
+        ) : null}
+        <div
+          className={cn(
+            'group flex items-end gap-2',
+            isUser ? (onPhone ? 'justify-end pl-10' : 'justify-end pl-16') : onPhone ? 'pr-8' : 'pr-16'
+          )}
+          data-from={isUser ? 'you' : 'bot'}
+        >
+          {appearance ? (
+            <div className="w-7 shrink-0">
+              {lastOfRun ? (
+                <BotFace
+                  color={avatarColor(appearance.color, entry.from.name)}
+                  image={photo ? image : null}
+                  name={entry.from.name}
+                  shape={appearance.shape}
+                  size={28}
+                />
+              ) : null}
+            </div>
+          ) : null}
+          <div
+            className={cn('flex min-w-0 max-w-[min(42rem,100%)] flex-col gap-1', isUser ? 'items-end' : 'items-start')}
+          >
+            {text.trim() ? (
+              <div
+                className={cn(
+                  'min-w-0 max-w-full px-3.5 py-2 text-[length:var(--conversation-text-font-size)] leading-(--dt-line-height) [&_p]:mb-1.5 [&_p:last-child]:mb-0 [&_ul]:mb-1.5 [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:mb-1.5 [&_ol]:list-decimal [&_ol]:pl-4 [&_pre]:overflow-x-auto',
+                  isUser
+                    ? 'bg-[var(--daybreak-sent,var(--dt-primary-solid,#0071e3))] text-[var(--daybreak-sent-ink,#fff)] [&_*]:text-inherit'
+                    : 'bg-[var(--daybreak-received,var(--ui-bg-secondary))] text-[var(--daybreak-received-ink,var(--foreground))]',
+                  // Tails: the corner nearest the speaker squares off on the run's last bubble.
+                  isUser
+                    ? lastOfRun
+                      ? 'rounded-[1.25rem] rounded-br-md'
+                      : 'rounded-[1.25rem]'
+                    : lastOfRun
+                      ? 'rounded-[1.25rem] rounded-bl-md'
+                      : 'rounded-[1.25rem]'
                 )}
-                {entry.text.trim() ? (
-                  <CopyButton appearance="icon" buttonSize="icon" stopPropagation text={entry.text} />
-                ) : null}
+                // The app shell sets user-select: none globally; message bodies opt
+                // back in so drag-select and ⌘C work in group chat logs.
+                data-selectable-text="true"
+                data-slot="group-chat-message-content"
+                title={relativeTime(entry.at)}
+              >
+                {MessageTextContent ? (
+                  <MessageTextContent decorateText={mentionText} media={!member?.remoteSource} text={text} />
+                ) : Streamdown ? (
+                  <Streamdown components={mentionComponents}>{text}</Streamdown>
+                ) : (
+                  text
+                )}
+              </div>
+            ) : null}
+            {/* User attachments: what every responding bot was */
+            /* shown — image previews, or a named chip for */
+            /* PDFs/files. */}
+            {Array.isArray(entry.images) && entry.images.length ? (
+              <div className={cn('flex flex-wrap items-center gap-1.5', isUser && 'justify-end')}>
+                {entry.images.map((img, imgIndex) =>
+                  img.kind === 'pdf' || img.kind === 'file' ? (
+                    <div
+                      className="flex items-center gap-1 rounded-xl border border-(--ui-stroke-secondary) px-2 py-1 text-[0.65rem] text-(--ui-text-tertiary)"
+                      key={`${entryKey}:img:${imgIndex}`}
+                      title={img.name || 'attached file'}
+                    >
+                      <Codicon className="text-[0.8rem]" name={img.kind === 'pdf' ? 'file-pdf' : 'file'} />
+                      <span className="max-w-48 truncate">{img.name || 'attached file'}</span>
+                    </div>
+                  ) : (
+                    <img
+                      alt={img.name || 'attached image'}
+                      className="max-h-48 max-w-64 rounded-2xl object-contain"
+                      key={`${entryKey}:img:${imgIndex}`}
+                      src={img.data}
+                      title={img.name || 'attached image'}
+                    />
+                  )
+                )}
               </div>
             ) : null}
           </div>
-          <div
-            className="min-w-0 text-xs text-(--ui-text-secondary) [&_p]:mb-1 [&_p:last-child]:mb-0 [&_ul]:mb-1 [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:mb-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_pre]:overflow-x-auto" // The app shell sets user-select: none globally; message bodies opt
-            // back in so drag-select and ⌘C work in group chat logs.
-            data-selectable-text="true"
-            data-slot="group-chat-message-content"
-          >
-            {MessageTextContent ? (
-              <MessageTextContent decorateText={mentionText} media={!member?.remoteSource} text={entry.text} />
-            ) : Streamdown ? (
-              <Streamdown components={mentionComponents}>{entry.text}</Streamdown>
-            ) : (
-              entry.text
-            )}
-          </div>
-          {/* User attachments: what every responding bot was */
-          /* shown — image previews, or a named chip for */
-          /* PDFs/files. */}
-          {Array.isArray(entry.images) && entry.images.length ? (
-            <div className="mt-1 flex flex-wrap items-center gap-1.5">
-              {entry.images.map((img, imgIndex) =>
-                img.kind === 'pdf' || img.kind === 'file' ? (
-                  <div
-                    className="flex items-center gap-1 rounded-md border border-(--ui-stroke-secondary) px-1.5 py-1 text-[0.65rem] text-(--ui-text-tertiary)"
-                    key={`${entryKey}:img:${imgIndex}`}
-                    title={img.name || 'attached file'}
-                  >
-                    <Codicon className="text-[0.8rem]" name={img.kind === 'pdf' ? 'file-pdf' : 'file'} />
-                    <span className="max-w-48 truncate">{img.name || 'attached file'}</span>
-                  </div>
-                ) : (
-                  <img
-                    alt={img.name || 'attached image'}
-                    className="max-h-40 max-w-60 rounded-md border border-(--ui-stroke-secondary) object-contain"
-                    key={`${entryKey}:img:${imgIndex}`}
-                    src={img.data}
-                    title={img.name || 'attached image'}
-                  />
-                )
+          {/* Hover actions: a touch screen has no hover, and the room's own text selection copies. */}
+          {!onPhone && (entry.text.trim() || !isUser) ? (
+            <div
+              className={cn(
+                'flex shrink-0 items-center gap-0.5 self-center opacity-0 pointer-events-none group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100',
+                isUser && '-order-1'
               )}
+            >
+              {isUser ? null : (
+                <Tip label={`Reply to @${replyMentionTag(entry, member)}`}>
+                  <Button
+                    aria-label={`Reply to ${display}`}
+                    className="text-(--ui-text-tertiary) hover:text-foreground"
+                    onClick={() => replyToMember(entry, member)}
+                    size="icon"
+                    variant="ghost"
+                  >
+                    <Codicon name="reply" />
+                  </Button>
+                </Tip>
+              )}
+              {entry.text.trim() ? (
+                <CopyButton appearance="icon" buttonSize="icon" stopPropagation text={entry.text} />
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -1247,68 +1231,7 @@ export function GroupChatWorkspace({ group, members, onBack, visible = true }: G
     )
   }
 
-  // The public room is one arrival-ordered conversation. Thread ids scope
-  // replies and prompts, not visibility: a newer topic must never hide a
-  // member's completed answer or move it ahead of intervening messages.
-  const threadEnds = new Map<string, number>()
-  room.log.forEach((entry, index) => threadEnds.set(groupThreadOf(entry), index))
-  const logChildren: ReactNode[] = []
-  room.log.forEach((entry, index) => {
-    logChildren.push(renderEntry(entry, index))
-    const id = groupThreadOf(entry)
-
-    if (threadEnds.get(id) !== index) {
-      return
-    }
-
-    // Reply-in-thread: the newest thread's continuation ALSO lives here, so
-    // the main composer below can stay "new thread" without ambiguity.
-    logChildren.push(
-      replyThread === id ? (
-        <form
-          className="grid gap-0 px-2 pb-1"
-          key={`replybox:${id}`}
-          onSubmit={event => {
-            event.preventDefault()
-            submitReply(id)
-          }}
-        >
-          {attachmentRow(id)}
-          <div className="flex items-center gap-1.5">
-            <GroupMentionInput
-              aria-label={b.group.replyInThread}
-              autoFocus
-              members={members}
-              onChange={text =>
-                setReplyDrafts(prev => ({
-                  ...prev,
-                  [id]: text
-                }))
-              }
-              onPaste={event => pasteImages(id, event)}
-              onSubmitDraft={() => submitReply(id)}
-              placeholder={b.group.replyInThreadPlaceholder}
-              value={replyDrafts[id] || ''}
-            />
-            {attachButton(id)}
-            <Button disabled={!(replyDrafts[id] || '').trim() && !imagesFor(id).length} size="sm" type="submit">
-              {b.group.reply}
-            </Button>
-          </div>
-        </form>
-      ) : (
-        <Button
-          className="w-fit px-2 pb-1 text-left text-[0.65rem] text-(--ui-accent) transition-colors"
-          key={`replylink:${id}`}
-          onClick={() => setReplyThread(id)}
-          size="inline"
-          variant="link"
-        >
-          {b.group.replyInThread}
-        </Button>
-      )
-    )
-  })
+  const logChildren: ReactNode[] = room.log.map(renderEntry)
 
   return (
     <div
@@ -1334,7 +1257,7 @@ export function GroupChatWorkspace({ group, members, onBack, visible = true }: G
           className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center border-2 border-dashed border-(--ui-accent) text-sm font-medium text-(--ui-accent)"
           key={'dropzone'}
         >
-          {replyThread ? b.group.dropToThread : b.group.dropToRoom}
+          {b.group.dropToRoom}
         </div>
       ) : null}
       {header}
@@ -1343,12 +1266,12 @@ export function GroupChatWorkspace({ group, members, onBack, visible = true }: G
         memberLabel={member => displayName(member, botRosterMeta(member, allMeta))}
         members={members}
       />
-      {activityPanel}
+      {room.running || unresolvedFailures.size ? activityPanel : null}
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {/* minmax(0,1fr): an implicit grid track is min-content sized, so one */}
         {/* unbreakable code line widened every entry to its own width and the */}
         {/* log scrolled sideways as a whole instead of the code block (#91878). */}
-        <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5 px-2.5 pb-2">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-0.5 px-4 pb-3">
           {room.log.length
             ? logChildren
             : [
@@ -1364,12 +1287,41 @@ export function GroupChatWorkspace({ group, members, onBack, visible = true }: G
             />
           ))}
           {room.running ? (
-            <div className="px-2 py-1 text-[0.7rem] italic text-(--ui-text-quaternary)" key={'working'}>
-              {roomClarifies.length
-                ? b.group.waitingForAnswer
-                : room.turn
-                  ? b.group.memberThinking(displayName(room.turn, botRosterMeta(room.turn, allMeta)))
-                  : b.group.roomWorking}
+            // A typing bubble from whoever holds the turn, with the words beside it for clarity.
+            <div className="flex items-end gap-2 pt-1" key={'working'}>
+              <div className="w-7 shrink-0">
+                {room.turn ? (
+                  <BotFace
+                    color={avatarColor(
+                      botAppearance(room.turn.name, botRosterMeta(room.turn, allMeta)).color,
+                      room.turn.name
+                    )}
+                    mood="think"
+                    name={room.turn.name}
+                    shape={botAppearance(room.turn.name, botRosterMeta(room.turn, allMeta)).shape}
+                    size={28}
+                  />
+                ) : null}
+              </div>
+              <span
+                aria-hidden
+                className="flex items-center gap-1 rounded-[1.25rem] rounded-bl-md bg-[var(--daybreak-received,var(--ui-bg-secondary))] px-3.5 py-3"
+              >
+                {[0, 1, 2].map(dot => (
+                  <span
+                    className="size-1.5 animate-pulse rounded-full bg-(--ui-text-quaternary)"
+                    key={dot}
+                    style={{ animationDelay: `${dot * 0.2}s` }}
+                  />
+                ))}
+              </span>
+              <span className="pb-2 text-[0.6875rem] text-(--ui-text-quaternary)">
+                {roomClarifies.length
+                  ? b.group.waitingForAnswer
+                  : room.turn
+                    ? b.group.memberThinking(displayName(room.turn, botRosterMeta(room.turn, allMeta)))
+                    : b.group.roomWorking}
+              </span>
             </div>
           ) : null}
           {/* Scroll anchor (#89835): rooms opened at scroll position 0, mid- */
@@ -1378,28 +1330,35 @@ export function GroupChatWorkspace({ group, members, onBack, visible = true }: G
           <div aria-hidden key={'bottom-sentinel'} ref={bottomSentinelRef} />
         </div>
       </div>
-      <div className="border-t border-(--ui-stroke-secondary) p-2">
+      <div className="px-3 pt-1 pb-3">
         <form
-          className="grid gap-0"
+          className="grid gap-0 rounded-[1.375rem] border border-(--ui-stroke-secondary) bg-(--ui-bg-elevated,var(--background)) py-1 pr-1 pl-2"
           onSubmit={event => {
             event.preventDefault()
             submit()
           }}
         >
           {attachmentRow(null)}
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1">
+            {attachButton(null)}
             <GroupMentionInput
               aria-label={b.group.messageRoom(group)}
+              className="min-h-8 border-0 bg-transparent px-1 py-1.5 shadow-none! focus-visible:ring-0"
               members={members}
               onChange={setDraft}
               onPaste={event => pasteImages(null, event)}
               onSubmitDraft={submit}
-              placeholder={b.group.newThreadPlaceholder(group)}
+              placeholder={b.group.messageRoom(group)}
               value={draft}
             />
-            {attachButton(null)}
-            <Button disabled={!draft.trim() && !imagesFor(null).length} size="sm" type="submit">
-              {b.group.newThread}
+            <Button
+              aria-label={b.group.send}
+              className="size-8 shrink-0 rounded-full bg-[var(--daybreak-send,var(--dt-primary-solid,#0071e3))] p-0 text-[var(--daybreak-send-ink,#fff)] disabled:opacity-35"
+              disabled={!draft.trim() && !imagesFor(null).length}
+              size="icon"
+              type="submit"
+            >
+              <Codicon name="arrow-up" />
             </Button>
           </div>
         </form>

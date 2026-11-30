@@ -11,7 +11,13 @@ import { Codicon } from '@/components/ui/codicon'
 import { useI18n } from '@/i18n'
 import { $agentIdentity, agentDisplayName, ensureAgentIdentity } from '@/store/agent-identity'
 import { $activeGatewayProfile, normalizeProfileKey } from '@/store/profile'
-import { $gatewayState, $selectedStoredSessionId, $sessions, sessionMatchesStoredId } from '@/store/session'
+import {
+  $gatewayState,
+  $selectedStoredSessionId,
+  $sessions,
+  getSessionOwnerHints,
+  sessionMatchesStoredId
+} from '@/store/session'
 import { sessionDraftingTool } from '@/store/tool-drafting'
 
 /** iMessage-style contact header: the agent's photo and name centred over the conversation.
@@ -24,7 +30,14 @@ export function AgentIdentityHeader() {
   const name = agentDisplayName(identity)
   const selected = useStore($selectedStoredSessionId)
   const sessions = useStore($sessions)
-  const owner = selected ? sessions.find(row => sessionMatchesStoredId(row, selected))?.profile : undefined
+  // Bot Chats are hidden from the session list, so their owner comes from the owner hints the bot
+  // open recorded; a listed session answers from its row.
+  const hinted = selected ? getSessionOwnerHints(selected) : []
+
+  const owner = selected
+    ? (sessions.find(row => sessionMatchesStoredId(row, selected))?.profile ??
+      (hinted.length === 1 ? hinted[0].profile : undefined))
+    : undefined
 
   // Retry once the gateway answers: a read fired while it was still connecting found nothing.
   const gatewayOpen = useStore($gatewayState) === 'open'

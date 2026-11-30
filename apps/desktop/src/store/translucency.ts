@@ -173,9 +173,46 @@ let railObserver: null | ResizeObserver = null
 let railTarget: Element | null = null
 let railTrackingOn = false
 
+// The rail is the column docked at the window's leading edge that hosts the
+// Dashboard pane (with Bots beside it): the app's one sidebar since the
+// sessions sidebar was retired. Matched by the pane, not by a component, so
+// it holds wherever that column's zone is rebuilt.
+const RAIL_SELECTOR = '[data-tree-group]:has([data-tree-tab="dashboard"])'
+
+const findRail = (): Element | null => {
+  const rail = document.querySelector(RAIL_SELECTOR)
+
+  if (!rail) {
+    return null
+  }
+
+  // Docked anywhere but the leading edge it is a content column, not a rail:
+  // glassing everything up to its far side would glass the chat too.
+  const rect = rail.getBoundingClientRect()
+  const rtl = getComputedStyle(document.documentElement).direction === 'rtl'
+
+  return (rtl ? window.innerWidth - rect.right : rect.left) <= 1 ? rail : null
+}
+
+let railRetry: null | ReturnType<typeof setTimeout> = null
+
+const scheduleRailRetry = (): void => {
+  if (railRetry || !railTrackingOn) {
+    return
+  }
+
+  railRetry = setTimeout(() => {
+    railRetry = null
+
+    if (railTrackingOn) {
+      measureRailEdge()
+    }
+  }, 400)
+}
+
 const measureRailEdge = (): void => {
   const root = document.documentElement
-  const rail = document.querySelector('[data-slot="sidebar"]')
+  const rail = findRail()
 
   if (rail !== railTarget) {
     if (railObserver && railTarget) {
@@ -190,10 +227,12 @@ const measureRailEdge = (): void => {
   }
 
   if (!rail) {
-    // No rail in this window (e.g. a pane-only layout): the seam sits at the
-    // window edge and the whole field stays opaque — glass simply waits for
-    // a rail to exist.
+    // No rail in this window yet (the pane tree mounts after this store, or
+    // a pane-only layout): the seam sits at the window edge and the whole
+    // field stays opaque — glass waits for a rail to exist, looking again
+    // shortly rather than only on the next resize.
     root.style.setProperty('--glass-rail-edge', '0px')
+    scheduleRailRetry()
 
     return
   }
@@ -245,6 +284,12 @@ const stopRailTracking = (): void => {
   }
 
   railTarget = null
+
+  if (railRetry) {
+    clearTimeout(railRetry)
+    railRetry = null
+  }
+
   window.removeEventListener('resize', measureRailEdge)
   document.documentElement.style.removeProperty('--glass-rail-edge')
 }

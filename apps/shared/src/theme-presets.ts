@@ -186,6 +186,66 @@ export const THEME_PRESET_PALETTES = {
       userBubbleBorder: '#232834'
     }
   },
+  daybreak: {
+    colors: {
+      background: '#ffffff',
+      foreground: '#111216',
+      card: '#f7f7f8',
+      cardForeground: '#111216',
+      muted: '#f2f2f4',
+      mutedForeground: '#6b6e77',
+      popover: '#ffffff',
+      popoverForeground: '#111216',
+      primary: '#111216',
+      primaryForeground: '#ffffff',
+      secondary: '#f0f1f3',
+      secondaryForeground: '#111216',
+      accent: '#edf3ff',
+      accentForeground: '#111216',
+      border: '#e9e9ec',
+      input: '#ffffff',
+      ring: '#1f6feb',
+      midground: '#1f6feb',
+      midgroundForeground: '#ffffff',
+      composerRing: '#1f6feb',
+      destructive: '#d93a3f',
+      destructiveForeground: '#ffffff',
+      sidebarBackground: '#f6f6f7',
+      sidebarBorder: '#ececef',
+      userBubble: '#e4eeff',
+      userBubbleBorder: '#dbe5f7'
+    },
+    // Night: neutral black, grey and white (the ChatGPT / Grok register) — no tint, white for
+    // primary actions, grey for your bubbles and selection.
+    darkColors: {
+      background: '#0d0d0d',
+      foreground: '#ececec',
+      card: '#171717',
+      cardForeground: '#ececec',
+      muted: '#1c1c1c',
+      mutedForeground: '#9b9b9b',
+      popover: '#1a1a1a',
+      popoverForeground: '#ececec',
+      primary: '#f4f4f4',
+      primaryForeground: '#0d0d0d',
+      secondary: '#242424',
+      secondaryForeground: '#ececec',
+      accent: '#212121',
+      accentForeground: '#ececec',
+      border: '#2a2a2a',
+      input: '#171717',
+      ring: '#8e8e8e',
+      midground: '#d4d4d4',
+      midgroundForeground: '#0d0d0d',
+      composerRing: '#5e5e5e',
+      destructive: '#ff6369',
+      destructiveForeground: '#ffffff',
+      sidebarBackground: '#000000',
+      sidebarBorder: '#1f1f1f',
+      userBubble: '#2f2f2f',
+      userBubbleBorder: '#2f2f2f'
+    }
+  },
   catppuccin: {
     colors: {
       background: '#eff1f5',

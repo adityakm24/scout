@@ -1643,6 +1643,11 @@ export const host = {
 
 // -- react bridge -------------------------------------------------------------
 
+/** Full-text search over one profile's chats — snippets mark hits with >>> and <<<. */
+export { searchSessions } from '@/api/sessions'
+
+// -- ui: the design language --------------------------------------------------
+
 /** THE whole Capabilities surface (Skills / Tools / MCP tabs, installed
  *  lists, full-skill detail pane, embedded hub picker with one-click
  *  installs). For plugin dialogs pass `embedded` (tab state stays local —
@@ -1653,9 +1658,6 @@ export const host = {
  *  builds without it would route the pin to the ACTIVE gateway. Bot Mode's
  *  Advanced section is the reference consumer. */
 export { CapabilitiesView } from '@/app/capabilities'
-
-// -- ui: the design language --------------------------------------------------
-
 /** THE Connectors tab core Capabilities renders — managed apps, the user's
  *  own MCP servers, plugin servers and the catalog, with per-server enable,
  *  sign-in and live probes. Renders anywhere under the app router (a plugin
@@ -1682,10 +1684,9 @@ export {
  *  circle beside it — a plugin's own dot inverts core's color vocabulary the
  *  moment either side moves. */
 export { SessionStatusDot, type SessionStatusDotProps } from '@/app/chat/session-status-dot'
-/** The sidebar row's leading cell — the fixed box a dot, icon or handle sits in.
- *  Reserve it and your label starts on the same left edge as every session row
- *  above you; spell the classes yourself and the row drifts. The session row is
- *  canonical; `row-geometry.ts` explains what each measurement belongs to. */
+/** The list row's leading cell — the fixed box a dot, icon or handle sits in.
+ *  Reserve it and your label starts on the same left edge as every other row;
+ *  spell the classes yourself and the row drifts. */
 export { SidebarRowLead } from '@/app/chat/sidebar/chrome'
 /** One glyph per gateway kind — device, cloud, terminal, network. The statusbar
  *  switcher, the fleet profile rail and any plugin rail listing gateways share
@@ -1740,13 +1741,13 @@ export {
   type SidebarNavContribution,
   WORKSPACE_PAGE_HEADER_AREA
 } from '@/app/routes'
+
 /** Appearance settings' plugin seam: register a render contribution at
  *  `APPEARANCE_AREAS.extra` to add controls at the end of the Appearance page.
  *  `ColorSwatches` is the app's own swatch grid (profile rail / project dialog
  *  look) — use it for colour picking instead of driving app widgets through
  *  React internals; pair it with `host.sessions.setColor` for session colours. */
 export { APPEARANCE_AREAS } from '@/app/settings/appearance-contrib'
-
 /** THE settings rows: `ListRow` is label + description with the control beside
  *  it (wide) or under it (narrow); `ToggleRow` is the one on/off row — a Switch,
  *  never an Off/On pill pair. Use them for preference rows in plugin panes and
@@ -1778,12 +1779,25 @@ export { MessageTextContent } from '@/components/assistant-ui/markdown-text'
 /** The oversized serif display lettering a `chat.empty` contribution titles
  *  its empty chat with (a bot writes its own name). */
 export { Wordmark } from '@/components/chat/wordmark'
+/** Every approval waiting on the user across all chats, with allow/deny in place. */
+export { NeedsYouInbox, type NeedsYouTarget } from '@/components/needs-you-inbox'
 /** Pane placement roles. `'floating'` is the one NON-tiling value: the pane is
  *  excluded from the layout tree and rendered as a fixed, draggable card above
  *  it — it takes no width from any zone, has no tab, and can't be docked.
  *  Pair it with `anchor` (spawn corner, default `'top-right'`) plus
  *  `width`/`height`. */
 export type { FloatingAnchor } from '@/components/pane-shell/tree/renderer/floating-rect'
+export {
+  isPixelShape,
+  PIXEL_KINDS,
+  PIXEL_PALETTE,
+  PixelBot,
+  pixelColor,
+  type PixelKind,
+  type PixelMood,
+  pixelShapeString
+} from '@/components/pixel-bot'
+export { PixelScene } from '@/components/pixel-scene'
 export { StatusDot, type StatusTone } from '@/components/status-dot'
 export { Badge } from '@/components/ui/badge'
 export { Button } from '@/components/ui/button'
@@ -1870,6 +1884,9 @@ export type {
   PluginStorage,
   ScoutPlugin
 } from '@/contrib/plugin'
+
+// -- contracts ----------------------------------------------------------------
+
 /** Mount-scoped contribution: while the rendering component is mounted, its
  *  children render in the target area's slot; unmount disposes it. Use for
  *  page-owned chrome (a page's titlebar control leaves with the page) —
@@ -1877,9 +1894,6 @@ export type {
  *  id with your plugin slug (`kanban:board-switcher`). */
 export { Contribute, type ContributeProps } from '@/contrib/react/contribute'
 export type { Contribution } from '@/contrib/types'
-
-// -- contracts ----------------------------------------------------------------
-
 /** Grab-to-pan for overflow containers (boards, timelines, wide tables) —
  *  the shared scrub primitive; don't hand-roll drag-to-scroll. */
 export { type GrabScroll, useGrabScroll } from '@/hooks/use-grab-scroll'
@@ -1915,6 +1929,25 @@ export { type BudgetedLoop, type BudgetedLoopOptions, createBudgetedLoop } from 
 /** The blank transcript as a contribution area: claim the sessions you own and
  *  render what stands in the gap. Core's own splash keeps a fresh draft. */
 export { CHAT_EMPTY_AREA, type ChatEmptyContribution, type ChatEmptyProps } from '@/lib/chat-empty'
+/** How an agent looks, as a contribution area: Bot Mode owns characters and colours, so the agent
+ *  panel mounts its editor for "Edit appearance". */
+export {
+  AGENT_APPEARANCE_AREA,
+  type AgentAppearanceContribution,
+  type AgentAppearanceEditorProps,
+  type AgentFaceProps
+} from '@/lib/agent-appearance'
+/** True for a 160x160 PNG: Bot Mode's still copy of a drawn character, not a real photo. */
+export { isBackfilledFacePng } from '@/lib/avatar-file'
+/** The phone's Chats screen as a contribution area: register the list the phone shows as its
+ *  home (and the compose button's menu) instead of core's session list. */
+export {
+  type PhoneChatHeaderProps,
+  type PhoneComposeAction,
+  PHONE_HOME_AREA,
+  type PhoneHomeContribution,
+  type PhoneHomeProps
+} from '@/app/phone/phone-home'
 /** THE confirm flow for guarded model switches — when a gateway model-switch
  *  RPC answers `confirm_required` (data-policy / expensive-model guard),
  *  route it through this shared applier instead of forking a per-surface
@@ -1962,11 +1995,6 @@ export { reasoningEffortLabel } from '@/lib/reasoning-effort'
  *  setup.runtime_check, reconciled) — pass `host.request`. Don't hand-roll
  *  readiness from raw RPC shapes. */
 export { evaluateRuntimeReadiness, type RuntimeReadinessResult } from '@/lib/runtime-readiness'
-export type { ScoutOpenTarget } from '@/lib/scout-open-target'
-/** Row-decoration slots: register a `data` contribution with a `render` for
- *  `SESSION_ROW_AREAS.leading` / `.trailing` to decorate sidebar session rows
- *  (the props carry the row's stored session id). */
-export { SESSION_ROW_AREAS, type SessionRowSlotContribution, type SessionRowSlotProps } from '@/lib/session-row-slots'
 
 export const PANES_AREA = 'panes'
 export const STATUSBAR_AREAS = { left: 'statusBar.left', right: 'statusBar.right' } as const
@@ -1976,6 +2004,11 @@ export const STATUSBAR_AREAS = { left: 'statusBar.left', right: 'statusBar.right
  *  should exist only while a page is up go to `WORKSPACE_PAGE_HEADER_AREA`. */
 export const TITLEBAR_AREAS = { center: 'titleBar.center', left: 'titleBar.left', right: 'titleBar.right' } as const
 
+export type { ScoutOpenTarget } from '@/lib/scout-open-target'
+/** Row-decoration slots: register a `data` contribution with a `render` for
+ *  `SESSION_ROW_AREAS.leading` / `.trailing` to decorate sidebar session rows
+ *  (the props carry the row's stored session id). */
+export { SESSION_ROW_AREAS, type SessionRowSlotContribution, type SessionRowSlotProps } from '@/lib/session-row-slots'
 /** A sibling WebSocket beside the route's `/api/ws` (voice PCM, Bot Screen RFB):
  *  same origin, same auth resolution as chat. */
 export { resolveSiblingWsUrl, type SiblingWsRoute } from '@/lib/sibling-ws-url'
@@ -1999,6 +2032,9 @@ export { IS_PHONE } from '@/platform/phone'
 /** The live gateway instance type — for typing the `gateway` prop `ConnectorsTab`
  *  takes; obtain the instance from `host.getGateway()`. */
 export type { ScoutGateway } from '@/scout'
+/** One status per stored session (working / needs-input / unread / …), the same reduced answer
+ *  `SessionStatusDot` paints — for surfaces that draw status their own way (a bot's avatar badge). */
+export { $sessionDotStateById, type SessionDotState } from '@/store/session-dot-state'
 /** THE unread store behind `SessionStatusDot`'s emerald dot. A plugin that
  *  learns out-of-band that a session produced something the user hasn't seen
  *  (a roster poll's activity watermark, say) writes HERE rather than keeping
@@ -2049,6 +2085,7 @@ export { requestTheme } from '@/themes/request'
 export { retintTheme, themeHue } from '@/themes/retint'
 export type { DesktopTheme, DesktopThemeColors } from '@/themes/types'
 export { THEMES_AREA } from '@/themes/user-themes'
+export type { SessionSearchResult } from '@/types/scout'
 export type { StatusResponse } from '@/types/scout'
 /** Subscribe a component to a `host.state` atom. */
 export { useStore as useValue } from '@nanostores/react'

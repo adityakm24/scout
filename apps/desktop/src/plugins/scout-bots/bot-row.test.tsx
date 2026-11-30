@@ -22,6 +22,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { BotRow } from './bot-row'
 import { $groupChats } from './group-chat'
 import { translateBotsIn } from './i18n-test-helper'
+import { PhoneRosterContext } from './phone-roster'
 import type { RosterRow } from './types'
 
 const { ensureAgent, ensureBotMetadata, notifyError, openRosterBot, requestProfile, warmAgent, warmProfile } =
@@ -225,5 +226,34 @@ describe('age label reflects the last worker run, not only the last conversation
     } as RosterRow)
 
     expect(screen.getByText('3d')).toBeTruthy()
+  })
+})
+
+describe('on the phone home list the row is the same door, and the list yields only to an opened chat', () => {
+  it('opens through openRosterBot and leaves the list once that open lands, never on a failed one', async () => {
+    const onOpened = vi.fn()
+    const failing = { name: 'offline' } as RosterRow
+    const bot = { name: 'alpha' } as RosterRow
+    let land: (opened: boolean) => void = noop
+    openRosterBot.mockResolvedValueOnce(false).mockReturnValueOnce(new Promise<boolean>(resolve => (land = resolve)))
+
+    render(
+      <PhoneRosterContext.Provider value={{ onOpened }}>
+        {[failing, bot].map(row => (
+          <BotRow bot={row} key={row.name} onDelete={noop} onEdit={noop} onGroup={noop} onNewSection={noop} />
+        ))}
+      </PhoneRosterContext.Provider>
+    )
+    const [failingRow, row] = screen.getAllByRole('button')
+
+    await act(async () => void fireEvent.click(failingRow))
+    expect(onOpened).not.toHaveBeenCalled()
+
+    fireEvent.click(row)
+    expect(openRosterBot.mock.calls).toEqual([[failing], [bot]])
+    expect(onOpened).not.toHaveBeenCalled()
+
+    await act(async () => land(true))
+    expect(onOpened).toHaveBeenCalledTimes(1)
   })
 })

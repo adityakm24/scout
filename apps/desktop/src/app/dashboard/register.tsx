@@ -40,12 +40,12 @@ export function registerDashboard(): void {
         width: '260px',
         tabTitle: () => <LocalizedTabTitle select={t => t.dashboard.title} />,
         tabTitleText: () => translateNow('dashboard.title'),
-        // Center-stack into the sessions zone: the strip reads
-        // SESSIONS | BOTS | DASHBOARD. `enforce` re-homes it there at every
-        // boot, like Bots, so a stale persisted layout can't strand it.
-        dock: { pane: 'sessions', pos: 'center', enforce: true },
+        // The left column beside the chat. `enforce` re-homes it there at every boot so a stale
+        // persisted layout (it used to stack into the removed Sessions zone) can't strand it; Bot
+        // Mode's Bots pane stacks onto this column, so the strip reads DASHBOARD | BOTS.
+        dock: { pane: 'workspace', pos: 'left', enforce: true },
         // The tab mirrors the page: reaching /dashboard any other way (palette,
-        // a reminder notification) fronts it; leaving hands it back to Sessions.
+        // a reminder notification) fronts it; leaving hands it back to Bots.
         route: DASHBOARD_ROUTE,
         // Choosing the tab (click / keyboard) opens the full page; choosing
         // Sessions or Bots over it takes the workspace back to the chat.

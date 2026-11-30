@@ -8,7 +8,7 @@ import { $tabStripDefault, setTabStripDefault } from '@/store/tabstrip-prefs'
 import { stubMenuDomApis, stubResizeObserver } from '@/test/jsdom'
 
 import type { GroupNode } from '../model'
-import { $treeDragging, NEW_SESSION_DRAG, SESSION_TILE_DRAG } from '../store'
+import { $treeDragging, SESSION_TILE_DRAG } from '../store'
 
 import { TreeGroup } from './tree-group'
 
@@ -285,7 +285,7 @@ describe('TreeGroup', () => {
       }
     }
 
-    it('stays dark over standing chrome (terminal) during a new-session drag', async () => {
+    it('stays dark over standing chrome (terminal) during a session drag', async () => {
       disposePane = registry.register({
         area: 'panes',
         data: { height: '12rem' },
@@ -297,12 +297,12 @@ describe('TreeGroup', () => {
 
       render(<TreeGroup node={terminalGroup(false)} parentAxis="column" />)
 
-      await withDragging(NEW_SESSION_DRAG, () => {
+      await withDragging(SESSION_TILE_DRAG, () => {
         expect(sheet()).toBeNull()
       })
     })
 
-    it('lights a chat-strip zone for BOTH session and new-session drags, and only then', async () => {
+    it('lights a chat-strip zone for a session drag, and only then', async () => {
       disposePane = registry.register({
         area: 'panes',
         data: {},
@@ -319,10 +319,6 @@ describe('TreeGroup', () => {
       })
 
       await withDragging(SESSION_TILE_DRAG, () => {
-        expect(sheet()).not.toBeNull()
-      })
-
-      await withDragging(NEW_SESSION_DRAG, () => {
         expect(sheet()).not.toBeNull()
       })
     })

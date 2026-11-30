@@ -8,7 +8,8 @@ desktop feature exists on the phone without a second UI. Do not rebuild desktop 
   turns into the `window.scoutDesktop` bridge Electron's preload normally provides.
 - Phone-only abilities are offered to the page as `window.scoutNative.request(kind, payload)`
   (handled in `ScoutScreen.handle`): `location`, `notify`, `activity`, `watch`, `take-focus`,
-  `commute-start`, `commute-stop`, `commute-status`, `unpair`, `ws-open`, `ws-send`, `ws-close`.
+  `commute-start`, `commute-stop`, `commute-status`, `unpair`, `ws-open`, `ws-send`, `ws-close`,
+  `appearance` (the page's theme, so the status bar and the shell's background follow it).
   Add a kind there, not a new channel.
   The page's `WebSocket` is replaced by a native HTTP/1.1 socket (`src/gateway-ws.ts`): Tailscale
   Serve's HTTPS front speaks HTTP/2 and does not bridge WebSocket CONNECT, so WKWebView `wss://`
@@ -19,6 +20,9 @@ desktop feature exists on the phone without a second UI. Do not rebuild desktop 
   (`IS_PHONE` in `apps/desktop/src/platform/phone.ts` makes those no-ops).
 - Pairing (`src/pairing.ts`) is one link — the renderer's address with `?token=` — scanned as a QR
   or pasted; it is kept in the OS keychain (expo-secure-store), never in plain storage.
+- The shell wears Daybreak (`src/theme.ts`): the phone's light/dark setting until the page reports
+  its own theme, then the page's. App icon and splash art are generated from `assets/scout-mark.svg`
+  by `scripts/generate_icons.py` (the `mobile/assets/*` targets); edit the mark, not the PNGs.
 - Lives outside the root npm workspaces on purpose (its own lockfile): React Native pins a
   React version independent of the desktop's.
 

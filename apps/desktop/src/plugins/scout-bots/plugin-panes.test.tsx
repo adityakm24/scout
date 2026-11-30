@@ -30,8 +30,6 @@ import { I18nProvider } from '@/i18n'
 import type * as DataModule from './data'
 import type * as RoutingModule from './routing'
 
-// These cover Bot Mode itself, which ships switched off for now.
-vi.mock('./availability', () => ({ BOTS_AVAILABLE: true }))
 
 const mocks = vi.hoisted(() => ({
   botChatOwnsWorkspace: vi.fn(() => false),
@@ -64,7 +62,7 @@ vi.mock('./session-sweep', () => ({ startHideSweepScheduler: vi.fn() }))
 vi.mock('./canonical-chat', () => ({ openBotCanonicalChat: vi.fn() }))
 vi.mock('./chat-empty', () => ({ BotChatEmpty: () => null }))
 vi.mock('./hygiene', () => ({ annotateOrphanedGroupChatMembers: () => ({ changed: false, rooms: {} }) }))
-vi.mock('./cron', () => ({ bindProfileSync: () => () => undefined, RoutinesPane: () => null }))
+vi.mock('./profile-sync', () => ({ bindProfileSync: () => () => undefined }))
 vi.mock('./roster-pane', () => ({
   botChatOwnsWorkspace: mocks.botChatOwnsWorkspace,
   BotsPane: () => null,
@@ -197,117 +195,6 @@ describe('the Bots pane dock', () => {
   })
 })
 
-describe('the Scheduled jobs pane', () => {
-  it('stays unregistered until a bot chat owns the workspace', async () => {
-    const store = paneStores()
-    const harness = recordingContext()
-
-    plugin.register(harness.ctx)
-    await settle()
-
-    expect(harness.find('routines')).toBeUndefined()
-
-    mocks.botChatOwnsWorkspace.mockReturnValue(true)
-    store(`scout-bots:pane`).set(true)
-
-    expect(harness.find('routines')).toBeTruthy()
-
-    harness.dispose()
-  })
-
-  it('unregisters when Bot Mode leaves the screen', async () => {
-    const store = paneStores()
-    const harness = recordingContext()
-
-    mocks.botChatOwnsWorkspace.mockReturnValue(true)
-    plugin.register(harness.ctx)
-    await settle()
-
-    expect(harness.find('routines')).toBeTruthy()
-
-    mocks.botChatOwnsWorkspace.mockReturnValue(false)
-    store(`scout-bots:pane`).set(true)
-    store(`scout-bots:pane`).set(false)
-
-    expect(harness.unregisters.get('routines')).toHaveBeenCalled()
-    expect(harness.find('routines')).toBeUndefined()
-
-    harness.dispose()
-  })
-
-  it('keeps the tile alive while the tile itself holds focus', async () => {
-    const store = paneStores()
-    const harness = recordingContext()
-
-    mocks.botChatOwnsWorkspace.mockReturnValue(true)
-    plugin.register(harness.ctx)
-    await settle()
-
-    // Clicking the tile drops bot-chat workspace ownership for a beat. A pane
-    // must never unregister itself out from under its own click.
-    store(`scout-bots:routines`).set(true)
-    mocks.botChatOwnsWorkspace.mockReturnValue(false)
-    store(`scout-bots:pane`).set(true)
-
-    expect(harness.unregisters.get('routines')).not.toHaveBeenCalled()
-    expect(harness.find('routines')).toBeTruthy()
-
-    harness.dispose()
-  })
-
-  it('drops a remembered Close only on entering Bot Mode, not on every ownership regain', async () => {
-    const store = paneStores()
-    const harness = recordingContext()
-
-    mocks.botChatOwnsWorkspace.mockReturnValue(true)
-    store(`scout-bots:pane`).set(true)
-    plugin.register(harness.ctx)
-    await settle()
-
-    // Boot straight into a bot chat: the pane arrives and a Close from a past
-    // launch is dropped once (#102224).
-    expect(mocks.undismissPane).toHaveBeenCalledTimes(1)
-    expect(mocks.undismissPane).toHaveBeenCalledWith('scout-bots:routines')
-
-    // The user ✕-es the pane, opens a group room (the tile must not sit
-    // beside a group chat) and comes back to the bot chat — all inside one
-    // Bots session. Re-registration must not undo their Close.
-    const { $groupChatWorkspace } = await import('./group-chat')
-    mocks.botChatOwnsWorkspace.mockReturnValue(false)
-    $groupChatWorkspace.set({ id: 'room' } as never)
-    expect(harness.find('routines')).toBeUndefined()
-
-    mocks.botChatOwnsWorkspace.mockReturnValue(true)
-    $groupChatWorkspace.set(null)
-    expect(harness.find('routines')).toBeTruthy()
-    expect(mocks.undismissPane).toHaveBeenCalledTimes(1)
-
-    // Leaving Bot Mode and coming back is the ask for the bot's chrome again.
-    mocks.botChatOwnsWorkspace.mockReturnValue(false)
-    store(`scout-bots:pane`).set(false)
-    mocks.botChatOwnsWorkspace.mockReturnValue(true)
-    store(`scout-bots:pane`).set(true)
-    expect(mocks.undismissPane).toHaveBeenCalledTimes(2)
-
-    harness.dispose()
-  })
-
-  it('stops every lifecycle listener when the plugin is disabled', async () => {
-    const store = paneStores()
-    const harness = recordingContext()
-
-    plugin.register(harness.ctx)
-    await settle()
-    harness.dispose()
-
-    // A disable → re-enable cycle used to stack a duplicate listener per cycle.
-    mocks.botChatOwnsWorkspace.mockReturnValue(true)
-    store(`scout-bots:pane`).set(true)
-
-    expect(harness.find('routines')).toBeUndefined()
-  })
-})
-
 describe('returning to Sessions', () => {
   it('drops a cold bot open still pending (#120277)', async () => {
     const store = paneStores()
@@ -325,24 +212,5 @@ describe('returning to Sessions', () => {
     expect(mocks.setWorkspaceScope).toHaveBeenCalledWith('sessions')
 
     harness.dispose()
-  })
-})
-
-describe('a desktop without host.paneVisibility', () => {
-  it('keeps the always-registered pane', async () => {
-    const { host } = await import('@scout/plugin-sdk')
-    const restore = host.paneVisibility
-
-    // @ts-expect-error modelling an older SDK that lacks the export entirely
-    host.paneVisibility = undefined
-
-    const harness = recordingContext()
-
-    plugin.register(harness.ctx)
-
-    expect(harness.find('routines')).toBeTruthy()
-
-    harness.dispose()
-    host.paneVisibility = restore
   })
 })

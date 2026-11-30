@@ -33,6 +33,7 @@ vi.mock('@scout/plugin-sdk', async () => {
     atom,
     forgetSessionUnread: vi.fn(),
     host: hostMock,
+    isBackfilledFacePng: (data: string) => faceOnlyMock(data),
     queryClient: { invalidateQueries: vi.fn() },
     useQuery: vi.fn(),
     useValue: vi.fn()
@@ -40,7 +41,6 @@ vi.mock('@scout/plugin-sdk', async () => {
 })
 
 vi.mock('./shared', () => ({ getPluginCtx: () => ({ storage: storageMock }), ID: 'scout-bots' }))
-vi.mock('./avatar-image', () => ({ isBackfilledFacePng: (data: string) => faceOnlyMock(data) }))
 vi.mock('./canonical-chat', () => ({ ensureBotMetadata: ensureBotMetadataMock }))
 
 const calls: Array<{ method: string; params: Record<string, unknown> }> = []

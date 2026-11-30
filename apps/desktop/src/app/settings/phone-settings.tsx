@@ -2,17 +2,99 @@ import { useStore } from '@nanostores/react'
 import QRCode from 'qrcode'
 import { useEffect, useState } from 'react'
 
-import { getPhonePairing, type PhonePairing, servePhone } from '@/api/phone'
+import {
+  getPhonePairing,
+  listPhoneDevices,
+  type PhoneDevice,
+  type PhonePairing,
+  revokePhoneDevice,
+  servePhone
+} from '@/api/phone'
 import { Button } from '@/components/ui/button'
 import { useI18n } from '@/i18n'
+import { relativeTime } from '@/lib/time'
 import { notify, notifyError } from '@/store/notifications'
 import { $activeGatewayProfile } from '@/store/profile'
 
 const POLL_MS = 4000
 
+const card = 'rounded-2xl border border-(--ui-stroke-tertiary) bg-(--ui-bg-secondary)/35'
+
 /** Settings → Phone: a QR code that pairs the iPhone app with this backend over Tailscale, and the
- *  one step that is missing until it can. */
+ *  one step that is missing until it can; below it, the phones already paired. */
 export function PhoneSettings() {
+  return (
+    <div className="flex flex-col gap-4">
+      <PhonePairingCard />
+      <PairedPhones />
+    </div>
+  )
+}
+
+/** Each paired phone holds its own token (scout_backend/phone_devices.py); removing one ends its access. */
+function PairedPhones() {
+  const { t } = useI18n()
+  const copy = t.settings.phone
+  const profile = useStore($activeGatewayProfile)
+  const [devices, setDevices] = useState<PhoneDevice[]>([])
+
+  // Polled like the pairing: a phone appears here once it first uses its link.
+  useEffect(() => {
+    let alive = true
+
+    const check = () =>
+      void listPhoneDevices(profile)
+        .then(next => alive && setDevices(next.devices))
+        .catch(() => undefined)
+
+    check()
+    const timer = window.setInterval(check, POLL_MS)
+
+    return () => {
+      alive = false
+      window.clearInterval(timer)
+    }
+  }, [profile])
+
+  const revoke = async (device: PhoneDevice) => {
+    try {
+      await revokePhoneDevice(device.id, profile)
+      setDevices(current => current.filter(d => d.id !== device.id))
+      notify({ kind: 'success', message: copy.revoked })
+    } catch (error) {
+      notifyError(error, copy.revokeFailed)
+    }
+  }
+
+  if (!devices.length) {
+    return null
+  }
+
+  return (
+    <div className={`${card} flex flex-col gap-2 px-6 py-4`}>
+      <h3 className="m-0 text-[0.8125rem] font-semibold text-foreground">{copy.devicesTitle}</h3>
+      <ul className="m-0 flex flex-col gap-2 pl-0">
+        {devices.map(device => (
+          <li className="flex items-center justify-between gap-3" key={device.id}>
+            <span className="flex flex-col">
+              <span className="text-[0.8125rem] text-(--ui-text-secondary)">{device.name}</span>
+              {device.last_used_at ? (
+                <span className="text-[0.75rem] text-(--ui-text-tertiary)">
+                  {copy.lastUsed(relativeTime(device.last_used_at * 1000))}
+                </span>
+              ) : null}
+            </span>
+            <Button onClick={() => void revoke(device)} size="sm" variant="secondary">
+              {copy.revoke}
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function PhonePairingCard() {
   const { t } = useI18n()
   const copy = t.settings.phone
   const profile = useStore($activeGatewayProfile)
@@ -71,8 +153,6 @@ export function PhoneSettings() {
       notify({ kind: 'success', message: copy.copied })
     }
   }
-
-  const card = 'rounded-2xl border border-(--ui-stroke-tertiary) bg-(--ui-bg-secondary)/35'
 
   if (pairing?.link && qr) {
     return (

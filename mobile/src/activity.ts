@@ -4,7 +4,11 @@ import * as Notifications from 'expo-notifications'
 import { AppState, Platform } from 'react-native'
 
 import { noteLiveActivity, notifyLocally } from './push'
-import { colors } from './theme'
+import { SHELL_COLORS } from './theme'
+
+// A Live Activity sits on the lock screen's dark glass: it wears the night palette. The Android
+// notification's tint is the day accent, Daybreak's blue.
+const live = SHELL_COLORS.dark
 
 /** What Scout is doing, from the page (apps/desktop/src/platform/phone-activity.ts). */
 export interface ActivityUpdate {
@@ -76,11 +80,11 @@ function showLiveActivity(update: ActivityUpdate) {
     } else {
       liveId =
         LiveActivity.startActivity(liveState(update), {
-          backgroundColor: colors.card,
+          backgroundColor: live.card,
           deepLinkUrl: 'scout://',
-          progressViewTint: colors.accent,
-          subtitleColor: colors.textSecondary,
-          titleColor: colors.text
+          progressViewTint: SHELL_COLORS.light.accent,
+          subtitleColor: live.textSecondary,
+          titleColor: live.text
         }) ?? undefined
     }
 
@@ -108,7 +112,7 @@ async function showNotification(update: ActivityUpdate) {
       content: {
         autoDismiss: false,
         body: update.line,
-        color: colors.accent,
+        color: SHELL_COLORS.light.accent,
         priority: Notifications.AndroidNotificationPriority.LOW,
         sticky: true,
         title: update.title

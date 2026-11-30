@@ -71,6 +71,8 @@ export interface BotMeta {
   color?: string
   /** Set when the user has customized the avatar, so defaults stop applying. */
   custom?: boolean
+  /** The `shape|color` the server's face raster was drawn from, so a changed face is re-pushed. */
+  faceSig?: string
   description?: string
   groups?: string[]
   hidden?: boolean
@@ -82,6 +84,11 @@ export interface BotMeta {
   pinned?: boolean
   /** Raise this bot's Screen tab when it starts driving its desktop (`screen-autoraise.ts`). Opt-in per bot. */
   screenAutoOpen?: boolean
+  /** What a viewer may do with this bot's computer (the agent panel's Computer tab); the backend
+   *  serves frames and input by it (tools/bot_mode_policy.py). Absent = 'preview'. */
+  computerAccess?: 'preview' | 'status' | 'takeover'
+  /** Primary bot only: route specialist requests to teammates (chief of staff). Absent = on. */
+  chiefOfStaff?: boolean
   shape?: string
   title?: string
   /** Creation timestamp in ms. Deliberately not copied when duplicating a bot. */

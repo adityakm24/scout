@@ -1,6 +1,7 @@
 import { useStore } from '@nanostores/react'
 import { useEffect, useRef, useState } from 'react'
 
+import { PixelScene } from '@/components/pixel-scene'
 import { Loader } from '@/components/ui/loader'
 import { prefersReducedMotion } from '@/hooks/use-media-query'
 import { useI18n } from '@/i18n'
@@ -160,7 +161,10 @@ export function GatewayConnectingOverlay() {
           leaving ? 'translate-y-2 opacity-0' : 'translate-y-0 opacity-100'
         )}
       >
-        <Loader className="size-14 text-(--ui-accent)" label={t.common.connecting} />
+        {/* The logo cat hopping in its little landscape while the backend comes up. */}
+        <PixelScene className="h-36 w-72 shadow-[0_1rem_2.5rem_-1.5rem_rgb(0_0_0/0.35)]">
+          <Loader className="size-16" label={t.common.connecting} />
+        </PixelScene>
         <p className="m-0 text-sm text-(--ui-text-tertiary)">{t.common.connecting}</p>
       </div>
     </div>

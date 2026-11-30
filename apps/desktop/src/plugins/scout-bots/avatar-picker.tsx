@@ -10,6 +10,11 @@ import {
   ColorSwatches,
   GlyphSpinner,
   host,
+  isPixelShape,
+  PIXEL_KINDS,
+  PIXEL_PALETTE,
+  pixelColor,
+  pixelShapeString,
   PROFILE_SWATCHES,
   RowButton,
   SegmentedControl,
@@ -214,6 +219,35 @@ export function AvatarPicker({ shape, color, image, onShape, onColor, onImage, g
           })()
         ) : (
           <div className="grid justify-items-center gap-3">
+            <div className="text-[0.65rem] font-medium tracking-wide text-(--ui-text-tertiary) uppercase">
+              {b.avatar.characters}
+            </div>
+            <div className="grid grid-cols-6 justify-items-center gap-1.5">
+              {(['', ...PIXEL_KINDS] as const).map(k => {
+                const s = pixelShapeString(k)
+
+                return (
+                  <Tip key={s} label={k || b.avatar.characterFromName}>
+                    <RowButton
+                      aria-label={k || b.avatar.characterFromName}
+                      className={cn(
+                        'flex size-11 items-center justify-center rounded-xl transition-colors hover:bg-(--chrome-action-hover)',
+                        s === shape && !image && 'ring-1 ring-(--ui-accent)'
+                      )}
+                      onClick={() => {
+                        onImage(null)
+                        onShape(s)
+                      }}
+                    >
+                      <BotFace color={color ?? pixelColor(pickerName)} name={pickerName} shape={s} size={30} />
+                    </RowButton>
+                  </Tip>
+                )
+              })}
+            </div>
+            <div className="text-[0.65rem] font-medium tracking-wide text-(--ui-text-tertiary) uppercase">
+              {b.avatar.classicShapes}
+            </div>
             <div className="grid grid-cols-4 justify-items-center gap-1.5">
               {(blobatarSvg ? ['blobatar', ...AVATAR_PICKER_SHAPES] : AVATAR_PICKER_SHAPES).map(s => (
                 <Tip key={s} label={s === 'blobatar' ? b.avatar.blobFromName : undefined}>
@@ -236,7 +270,7 @@ export function AvatarPicker({ shape, color, image, onShape, onColor, onImage, g
             <ColorSwatches
               clearLabel={b.avatar.matchTheName}
               onChange={onColor}
-              swatches={PROFILE_SWATCHES}
+              swatches={isPixelShape(shape) ? PIXEL_PALETTE : PROFILE_SWATCHES}
               value={color}
             />
           </div>

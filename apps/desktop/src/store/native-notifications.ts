@@ -1,5 +1,6 @@
 import { atom } from 'nanostores'
 
+import { $workspaceOwnerLabels } from '@/components/pane-shell/workspace-scope'
 import { translateNow } from '@/i18n'
 import { notificationText } from '@/lib/notification-text'
 import { resolveScoutOpenPath, type ScoutOpenTarget } from '@/lib/scout-open-target'
@@ -15,7 +16,7 @@ import {
   sessionApprovalRequests
 } from './prompts'
 import { isSessionGone, isSessionGoneForBackgroundPolling, markSessionGone } from './runtime-gone'
-import { $activeSessionId, ownerLookupSessionRows, sessionMatchesStoredId } from './session'
+import { $activeSessionId, getSessionOwnerHints, ownerLookupSessionRows, sessionMatchesStoredId } from './session'
 import { storedSessionIdForRuntimeId } from './session-states'
 
 export type { ScoutOpenTarget }
@@ -178,9 +179,38 @@ function shouldFire(kind: NativeNotificationKind, sessionId?: null | string, glo
     return isBackgrounded() || (Boolean(sessionId) && sessionId !== $activeSessionId.get())
   }
 
+  // A bot's reply in its own chat is a message from someone: like Messages, it notifies whenever
+  // that chat isn't the one on screen, focused or not. Only Bot Chats qualify (they carry a bot
+  // owner), so cron, kanban and messaging sessions still can't spam a toast each.
+  if (kind === 'turnDone' && sessionId && botLabelForSession(sessionId)) {
+    return isBackgrounded() || sessionId !== $activeSessionId.get()
+  }
+
   // Completion kinds: only the active session, only while away — so a busy
   // gateway (messaging, kanban, cron) can't spam a toast per background session.
   return isBackgrounded() && Boolean(sessionId) && sessionId === $activeSessionId.get()
+}
+
+/** The bot a session belongs to, by its display name, when it is a bot's chat. Every bot's
+ *  canonical chat is stored under the same title ("Bot Chat"), so the title can't tell them
+ *  apart; the session's owner hint names the profile and Bot Mode publishes each bot's label per
+ *  owner key (`bot:<connection>::<profile>`). */
+export function botLabelForSession(sessionId: string): null | string {
+  const storedId = storedSessionIdForRuntimeId(sessionId) ?? sessionId
+  const hints = getSessionOwnerHints(storedId)
+
+  if (hints.length !== 1) {
+    return null
+  }
+
+  const { connectionId, profile } = hints[0]
+  const labels = $workspaceOwnerLabels.get()
+
+  return (
+    labels[`bot:${connectionId}::${profile}`] ??
+    Object.entries(labels).find(([key]) => key.endsWith(`::${profile}`) || key === `bot:${profile}`)?.[1] ??
+    null
+  )
 }
 
 /** Last-resort label for a session the renderer has no row for (yet): the id
@@ -201,7 +231,9 @@ const NAMED_TITLE_KEYS: Partial<Record<NativeNotificationKind, string>> = {
 function withSessionLabel(namedKey: string, runtimeSessionId: string): string {
   const storedId = storedSessionIdForRuntimeId(runtimeSessionId) ?? runtimeSessionId
   const row = ownerLookupSessionRows().find(session => sessionMatchesStoredId(session, storedId))
-  const name = row?.title?.trim() || row?.preview?.trim() || shortSessionId(storedId)
+
+  const name =
+    botLabelForSession(runtimeSessionId) || row?.title?.trim() || row?.preview?.trim() || shortSessionId(storedId)
 
   return translateNow(namedKey, name.length > 80 ? `${name.slice(0, 80).trimEnd()}…` : name)
 }
@@ -270,7 +302,13 @@ export function dispatchNativeNotification(input: NativeNotificationInput): bool
   }
 
   const namedKey = input.sessionId ? NAMED_TITLE_KEYS[input.kind] : undefined
-  const title = namedKey && input.sessionId ? withSessionLabel(namedKey, input.sessionId) : input.title
+  const bot = input.kind === 'turnDone' && input.sessionId ? botLabelForSession(input.sessionId) : null
+
+  const title = bot
+    ? translateNow('notifications.native.botRepliedTitle', bot)
+    : namedKey && input.sessionId
+      ? withSessionLabel(namedKey, input.sessionId)
+      : input.title
 
   void window.scoutDesktop?.notify({
     actions: input.actions,

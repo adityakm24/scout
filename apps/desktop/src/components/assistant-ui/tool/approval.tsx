@@ -45,7 +45,7 @@ import { toolEntryDisclosureId } from './fallback-model/targets'
 import { OrderApproval } from './order-approval'
 import { isToolCallPart, summarizeToolRun } from './run-summary'
 
-type ApprovalChoice = 'once' | 'session' | 'always' | 'deny'
+type ApprovalChoice = 'once' | 'session' | 'folder' | 'always' | 'deny'
 export const ApprovalPlacementContext = createContext<'inline' | 'floating'>('inline')
 
 // One transcript-owned host for the session. Execution rows never mount,
@@ -285,7 +285,9 @@ const ApprovalCard: FC<ApprovalCardProps> = ({ request, total, position, stack }
   const choices = request.choices ?? (request.smartDenied ? ['once', 'deny'] : undefined)
   const allowSession = choices ? choices.includes('session') : true
   const allowAlways = choices ? choices.includes('always') : allowPermanent
-  const hasMoreOptions = allowSession || allowAlways
+  // File writes: "allow writes in this folder for this session" — offered only when the backend sends it.
+  const allowFolder = choices?.includes('folder') ?? false
+  const hasMoreOptions = allowSession || allowFolder || allowAlways
   const commandText = request.command.trim()
   const descriptionText = request.description.trim()
   const hasCommand = commandText.length > 0
@@ -396,6 +398,9 @@ const ApprovalCard: FC<ApprovalCardProps> = ({ request, total, position, stack }
                 <DropdownMenuContent align="end" className="min-w-44">
                   {allowSession && (
                     <DropdownMenuItem onSelect={() => void respond('session')}>{copy.allowSession}</DropdownMenuItem>
+                  )}
+                  {allowFolder && (
+                    <DropdownMenuItem onSelect={() => void respond('folder')}>{copy.allowFolder}</DropdownMenuItem>
                   )}
                   {allowAlways && (
                     <DropdownMenuItem

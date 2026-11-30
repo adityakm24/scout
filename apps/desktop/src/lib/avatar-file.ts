@@ -37,3 +37,27 @@ export async function avatarDataUrl(file: File): Promise<null | string> {
 
   return canvas.toDataURL('image/jpeg', 0.9)
 }
+
+/** Bot Mode stores a still copy of a bot's drawn character as its avatar at exactly 160x160 (pets
+ *  are 96x104, uploads 256). That size tells a character snapshot from a real picture, so a
+ *  character can be drawn inset in a round frame while a photo fills it. */
+export function isBackfilledFacePng(dataUrl: null | string | undefined) {
+  if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png;base64,')) {
+    return false
+  }
+
+  try {
+    const bin = atob(dataUrl.slice('data:image/png;base64,'.length).slice(0, 48))
+
+    if (bin.length < 24) {
+      return false
+    }
+
+    const w = (bin.charCodeAt(16) << 24) | (bin.charCodeAt(17) << 16) | (bin.charCodeAt(18) << 8) | bin.charCodeAt(19)
+    const h = (bin.charCodeAt(20) << 24) | (bin.charCodeAt(21) << 16) | (bin.charCodeAt(22) << 8) | bin.charCodeAt(23)
+
+    return w === 160 && h === 160
+  } catch {
+    return false
+  }
+}

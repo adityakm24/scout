@@ -28,7 +28,6 @@ import {
   shouldInterruptBeforeRewind,
   slashStatusText,
   SUBMIT_IN_FLIGHT_TTL_MS,
-  visibleUserIndexAtOrdinal,
   visibleUserOrdinal,
   withSessionNotFoundResume
 } from './utils'
@@ -422,11 +421,6 @@ describe('visible user ordinals', () => {
 
   it('counts visible user messages before an index', () => {
     expect(visibleUserOrdinal(messages, messages.length)).toBe(2)
-  })
-
-  it('maps an ordinal back to a message index, skipping hidden', () => {
-    expect(visibleUserIndexAtOrdinal(messages, 1)).toBe(3)
-    expect(visibleUserIndexAtOrdinal(messages, 5)).toBe(-1)
   })
 })
 

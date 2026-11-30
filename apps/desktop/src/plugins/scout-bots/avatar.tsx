@@ -7,7 +7,7 @@
  */
 
 import * as sdk from '@scout/plugin-sdk'
-import { profileColor } from '@scout/plugin-sdk'
+import { isPixelShape, PixelBot, pixelColor, profileColor } from '@scout/plugin-sdk'
 
 import type { AvatarAppearance, AvatarShape, BotMeta, FaceMood } from './types'
 
@@ -1013,6 +1013,10 @@ export function BotFace({ shape, color, image, size = 36, name = 'agent', mood =
     )
   }
 
+  if (isPixelShape(shape)) {
+    return <PixelBot color={color} mood={mood} name={name} shape={shape} size={size} />
+  }
+
   // Blobatar shapes: the library draws the whole face (body + eyes + its own
   // name-derived palette). Inline SVG via innerHTML so the roster PNG
   // backfill's `svg[data-bot-face=…]` query still finds it; the math clock
@@ -1122,7 +1126,7 @@ export function BotFace({ shape, color, image, size = 36, name = 'agent', mood =
 
 /** The friendly violet the primary profile has always worn, and the last
  *  resort for a draft that has no name to derive a hue from yet. */
-const PRIMARY_AVATAR_COLOR = '#8b5cf6'
+const PRIMARY_AVATAR_COLOR = '#7c5cff'
 
 /** A picked color wins; with none, fall back to the name's deterministic hue —
  *  the same one `botAppearance` seeds — so "no choice" means the app's color
@@ -1132,26 +1136,28 @@ export function avatarColor(color: null | string | undefined, name: string): str
 }
 
 export function botAppearance(name: string, meta: BotMeta | null | undefined): AvatarAppearance {
-  // The primary profile is literally named "default"; the SDK's profileColor
-  // can hand it a near-black that renders as an ugly black square, and any
-  // auto-seeded color in local bot-meta would otherwise stick. Give the
-  // primary a nice fixed generic look (a friendly violet squircle). A user's
-  // EXPLICIT customization still wins: an uploaded/generated/pet image, or a
-  // shape/color they set via the editor (tracked by meta.custom === true).
+  // A bot nobody customized is a pixel character: the silhouette and colour follow its name, so
+  // every bot looks different with no picking, and stored auto-seeded shapes/colours from older
+  // versions don't stick. An explicit customization (meta.custom: an image, or a shape/colour set
+  // in the editor) still wins. The primary profile is literally named "default", so it gets a
+  // fixed violet cat rather than whatever that word hashes to.
   const isPrimary = (name || '').trim().toLowerCase() === 'default'
-  const userCustomized = Boolean(meta?.custom)
 
-  if (isPrimary && !userCustomized) {
+  if (meta?.custom) {
+    // A saved "any character" (bare `pixel`) means "the one my name picks"; for the primary bot
+    // that is the violet cat everywhere else draws, not the crown its name hashes to.
+    const shape = meta.shape || 'pixel'
+
     return {
-      shape: 'squircle',
-      color: PRIMARY_AVATAR_COLOR,
-      image: meta?.image || null
+      shape: isPrimary && shape === 'pixel' ? 'pixel:cat' : shape,
+      color: meta.color || (isPrimary ? PRIMARY_AVATAR_COLOR : pixelColor(name)),
+      image: meta.image || null
     }
   }
 
   return {
-    shape: meta?.shape || defaultShapeFor(name),
-    color: meta?.color || profileColor(name),
+    shape: isPrimary ? 'pixel:cat' : 'pixel',
+    color: isPrimary ? PRIMARY_AVATAR_COLOR : pixelColor(name),
     image: meta?.image || null
   }
 }

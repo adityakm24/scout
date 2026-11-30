@@ -445,8 +445,11 @@ export function createGroupGateway(options: GatewayOptions = {}): ScriptedGatewa
  *  the `vi.mock` factory rather than hoisted alongside it. */
 export async function pluginSdkMock(host: Record<string, unknown>) {
   const nanostores = await import('nanostores')
+  // The pixel characters are pure rendering with no SDK dependencies: use the real module.
+  const pixel = await import('@/components/pixel-bot')
 
   return {
+    ...pixel,
     // Real value: approval.respond forwards it as its client deadline (#60654).
     APPROVAL_RESPOND_TIMEOUT_MS: 300_000,
     atom: nanostores.atom,
@@ -454,6 +457,7 @@ export async function pluginSdkMock(host: Record<string, unknown>) {
     // and fall back when absent, but vitest rejects a namespace access with
     // no matching export at all — so they have to be present and undefined.
     BOT_CHAT_SESSION_HYDRATION_TIMEOUT_MS: undefined,
+    IS_PHONE: false,
     blobatarSvg: undefined,
     computed: nanostores.computed,
     createBudgetedLoop: undefined,

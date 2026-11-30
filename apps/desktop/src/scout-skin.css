@@ -4,12 +4,11 @@
  * set by themes/context.tsx), so other skins keep their own look. Colour comes
  * from the theme itself (`--theme-primary`, `--dt-primary-solid`, the surface
  * seeds), so a custom accent retints this layer too; the only fixed hue is the
- * light end of the display gradient. What it adds is shape: segmented controls, a capsule composer, launcher
- * tiles, and the display type. Motion lives in motion.css.
+ * light end of the display gradient. What it adds is shape: segmented controls, a capsule composer,
+ * and the display type. Motion lives in motion.css.
  */
 
 :root[data-scout-theme='spaceshipresearch'] {
-  --scout-accent: var(--theme-primary);
   --scout-ember: color-mix(in oklab, var(--theme-primary) 55%, #5ac8fa);
   --scout-flame: linear-gradient(115deg, var(--theme-primary) 0%, var(--scout-ember) 100%);
   --scout-glow: color-mix(in srgb, var(--theme-primary) 30%, transparent);
@@ -17,34 +16,6 @@
   --scout-edge: color-mix(in srgb, var(--theme-primary) 38%, transparent);
   --scout-well: color-mix(in srgb, var(--ui-text-primary, currentColor) 6%, transparent);
   --radius-scalar: 1.2;
-}
-
-/* ── Sidebar launcher: destination tiles with a lit icon well ─────────────── */
-:root[data-scout-theme='spaceshipresearch']
-  [data-slot='sidebar-launcher']
-  [data-sidebar='menu-button']:not(:has([data-tour='sidebar-nav-new-session']))
-  > :is(svg, i):first-child {
-  box-sizing: content-box;
-  padding: 0.4rem;
-  border-radius: 0.625rem;
-  color: var(--scout-accent);
-  background: var(--scout-tint);
-  transition:
-    transform var(--motion-base) var(--ease-spring),
-    background-color var(--motion-fast) ease;
-}
-:root[data-scout-theme='spaceshipresearch']
-  [data-slot='sidebar-launcher']
-  [data-sidebar='menu-button']:hover
-  > :is(svg, i):first-child {
-  transform: translateY(-1px) scale(1.08) rotate(-4deg);
-}
-:root[data-scout-theme='spaceshipresearch']
-  [data-slot='sidebar-launcher']
-  [data-sidebar='menu-button']:is([data-active='true'], [aria-current='page'])
-  > :is(svg, i):first-child {
-  color: var(--dt-primary-solid-foreground);
-  background: var(--scout-flame);
 }
 
 /* ── Segmented controls: sidebar pane tabs sit in one pill well ─────────── */

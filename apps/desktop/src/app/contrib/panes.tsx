@@ -2,7 +2,6 @@
  * Real-data panes + composable bar items for the contrib root:
  *
  *  - `PreviewRailPane` — the REAL ChatPreviewRail; files-pane clicks feed it.
- *  - `FilesPane` — real file browser; activating a file opens it in preview.
  *  - Core statusbar items with LIVE store-backed labels, registered as DATA
  *    contributions (`area: 'statusBar.left' / 'statusBar.right'`, payload =
  *    StatusbarItem) — plugins add theirs through the identical call.
@@ -13,7 +12,6 @@ import { useQuery } from '@tanstack/react-query'
 import { atom } from 'nanostores'
 import { useMemo } from 'react'
 
-import { RightSidebarPane } from '@/app/right-sidebar'
 import { ReviewPane } from '@/app/right-sidebar/review'
 import type { GroupSetter } from '@/app/shell/group-setter'
 import type { StatusbarItem } from '@/app/shell/statusbar-controls'
@@ -22,10 +20,8 @@ import { DecodeText } from '@/components/ui/decode-text'
 import { ContribBoundary, ContribRender } from '@/contrib/react/boundary'
 import { useContributions } from '@/contrib/react/use-contributions'
 import { registry } from '@/contrib/registry'
-import { normalizeOrLocalPreviewTarget } from '@/lib/local-preview'
 import { cn } from '@/lib/utils'
 import { getLogs } from '@/scout'
-import { openPreview } from '@/store/preview'
 import { $currentCwd } from '@/store/session'
 
 // ---------------------------------------------------------------------------
@@ -70,29 +66,10 @@ export function LogsPane() {
  *  Atom-bridged: this module can't import contrib-wiring (it imports us). */
 export const $restartPreviewServer = atom<((url: string, context?: string) => Promise<string>) | null>(null)
 
-/** Open a file from the tree in the real preview pipeline. */
-function previewFile(path: string) {
-  void normalizeOrLocalPreviewTarget(path, $currentCwd.get() || undefined)
-    .then(target => {
-      if (target) {
-        openPreview(target)
-      }
-    })
-    .catch(() => undefined)
-}
-
 // Layout fit for wrapped asides. Edge chrome (borders/shadows) is neutralized
 // GLOBALLY by the tree's seam invariant (see LayoutTreeRoot) — only sizing
 // and titlebar clearance are per-wrapper concerns.
 const ZONE_CONTENT = 'h-full [&>aside]:h-full [&>aside]:w-full [&>aside]:pt-0'
-
-export function FilesPane() {
-  return (
-    <div className={ZONE_CONTENT}>
-      <RightSidebarPane onActivateFile={previewFile} onActivateFolder={previewFile} />
-    </div>
-  )
-}
 
 // ---------------------------------------------------------------------------
 // Review — the real git diff pane (⌘G / $reviewOpen)

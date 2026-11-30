@@ -162,6 +162,55 @@ if (IS_PHONE) {
   trackVisibleViewport()
   installPhoneScrollKeyboardDismiss()
   window.addEventListener('contextmenu', suppressPhoneContextMenu, true)
+  reportAppearanceToShell()
+}
+
+/** Any CSS colour (themes compute `color(srgb …)` through color-mix) as the `#rrggbb` a native view
+ *  understands; undefined when it is see-through or unreadable. */
+function opaqueHex(color: string): string | undefined {
+  const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
+
+  if (!context) {
+    return undefined
+  }
+
+  context.fillStyle = color
+  context.fillRect(0, 0, 1, 1)
+  const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data
+
+  return a === 255 ? `#${[r, g, b].map(value => value.toString(16).padStart(2, '0')).join('')}` : undefined
+}
+
+/** The native shell paints the status bar and the strips around the page (mobile/App.tsx); tell it
+ *  which theme the page is wearing, now and whenever it changes. A shell too old to know the
+ *  request refuses it, and keeps its own colours. */
+function reportAppearanceToShell() {
+  const native = window.scoutNative
+
+  if (!native) {
+    return
+  }
+
+  let last = ''
+
+  const report = () => {
+    const root = document.documentElement
+    const mode = root.classList.contains('dark') ? 'dark' : 'light'
+    const background = opaqueHex(getComputedStyle(document.body).backgroundColor)
+    const key = `${mode} ${background}`
+
+    if (key !== last) {
+      last = key
+      void native.request('appearance', { background, mode }).catch(() => undefined)
+    }
+  }
+
+  // The theme lands as a class and data attributes on <html> (themes/context.tsx), after boot.
+  new MutationObserver(report).observe(document.documentElement, {
+    attributeFilter: ['class', 'data-scout-mode', 'data-scout-theme', 'style'],
+    attributes: true
+  })
+  report()
 }
 
 /** Size the app to what is visible: above the keyboard while it is open, so the composer rides

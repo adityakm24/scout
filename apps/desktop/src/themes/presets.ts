@@ -168,6 +168,26 @@ export const scoutTheme: DesktopTheme = {
   }
 }
 
+/**
+ * Daybreak — first-party. Bright white surfaces, a cool grey sidebar, near-black pill buttons and
+ * a clear blue for focus and toggles; by night neutral black, grey and white with the pills inverted. Built to sit
+ * behind the pixel bot characters (Bot Mode), whose colours carry the personality. Geist for type.
+ */
+export const daybreakTheme: DesktopTheme = {
+  name: 'daybreak',
+  label: 'Daybreak',
+  description: 'Bright white by day, black and grey by night, for pixel bots',
+  ...THEME_PRESET_PALETTES.daybreak,
+  typography: {
+    fontSans: `"Geist", "Plus Jakarta Sans", ${SYSTEM_SANS}`,
+    fontMono: `"Geist Mono", ${SYSTEM_MONO}`,
+    fontUrl:
+      'https://fonts.googleapis.com/css2?family=Geist:wght@400..700&family=Geist+Mono:wght@400..600&family=Sora:wght@500..800&display=swap'
+  },
+  terminal: scoutTheme.terminal,
+  darkTerminal: scoutTheme.darkTerminal
+}
+
 /** Catppuccin — Latte in light, Mocha in dark (Catppuccin.catppuccin-vsc). */
 export const catppuccinTheme: DesktopTheme = {
   name: 'catppuccin',
@@ -388,6 +408,7 @@ export const slateTheme: DesktopTheme = {
 }
 
 export const BUILTIN_THEMES: Record<string, DesktopTheme> = {
+  daybreak: daybreakTheme,
   spaceshipresearch: scoutTheme,
   github: githubTheme,
   catppuccin: catppuccinTheme,
@@ -404,4 +425,4 @@ export const BUILTIN_THEMES: Record<string, DesktopTheme> = {
 export const BUILTIN_THEME_LIST = Object.values(BUILTIN_THEMES)
 
 /** Skin used when nothing is persisted or the persisted name is retired. */
-export const DEFAULT_SKIN_NAME = 'spaceshipresearch'
+export const DEFAULT_SKIN_NAME = 'daybreak'

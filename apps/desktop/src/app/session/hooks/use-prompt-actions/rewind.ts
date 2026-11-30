@@ -26,7 +26,6 @@ import {
   appendText,
   isFailedUserTurn,
   isSessionBusyError,
-  visibleUserIndexAtOrdinal,
   visibleUserMessageIndices,
   visibleUserOrdinal,
   withSessionBusyRetry,
@@ -567,67 +566,6 @@ export function applyReloadOptimistic(state: ClientSessionState, plan: ReloadPla
     // regenerate racing a heartbeat would lose its spinner mid-flight.
     turnLive: false,
     turnStartedAt: Date.now()
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Restore (rewind checkpoint)
-// ---------------------------------------------------------------------------
-
-export interface RestoreTarget {
-  text?: string
-  userOrdinal?: null | number
-}
-
-export interface RestorePlan {
-  sourceIndex: number
-  /** Original persisted text of the turn — the durable-row-id content key. */
-  sourceText: string
-  text: string
-  truncateOrdinal: number | undefined
-  truncateMessageId?: string
-  truncateRowId?: number
-}
-
-/** Resolve the user turn to rewind to; throws with a user-facing reason. */
-export function planRestore(messages: ChatMessage[], messageId: string, target?: RestoreTarget): RestorePlan {
-  const idIndex = messages.findIndex(m => m.id === messageId && m.role === 'user')
-
-  const fallbackIndex =
-    target?.userOrdinal === null || target?.userOrdinal === undefined
-      ? -1
-      : visibleUserIndexAtOrdinal(messages, target.userOrdinal)
-
-  const sourceIndex = idIndex >= 0 ? idIndex : fallbackIndex
-  const source = messages[sourceIndex]
-
-  if (!source || source.role !== 'user') {
-    throw new Error('Could not find the message to restore.')
-  }
-
-  const sourceText = chatMessageText(source).trim()
-  const text = (sourceText || target?.text?.trim() || '').trim()
-
-  if (!text) {
-    throw new Error('Cannot restore an empty message.')
-  }
-
-  // Failed turn: the target user msg never reached the gateway, so any
-  // truncation address would mis-aim (#86573/#86623) — resubmit plainly.
-  const isFailedTurn = isFailedUserTurn(messages, sourceIndex)
-
-  const truncateOrdinal =
-    target?.userOrdinal === null || target?.userOrdinal === undefined
-      ? visibleUserOrdinal(messages, sourceIndex)
-      : target.userOrdinal
-
-  return {
-    sourceIndex,
-    sourceText: sourceText || text,
-    text,
-    truncateOrdinal: isFailedTurn ? undefined : truncateOrdinal,
-    truncateMessageId: isFailedTurn ? undefined : source.id,
-    truncateRowId: isFailedTurn ? undefined : source.rowId
   }
 }
 

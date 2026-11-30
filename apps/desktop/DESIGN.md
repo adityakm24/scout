@@ -60,8 +60,10 @@ one-off at the call site.
 - **One action, one home.** A command may have keyboard, palette, and visible
   affordances, but they invoke the same action and state. Do not fork behavior
   per entry point.
-- **Projects own workspace cwd.** Use Sidebar → Projects for local folders and
-  worktrees; do not reintroduce a per-session/right-sidebar folder-picker flow.
+- **Projects own workspace cwd.** Open a local folder as a project (palette
+  "Open folder as project…", `openFolderAsProject`) and start worktrees from
+  the one app-wide `WorktreeDialog` (⌘⇧B, the composer's coding rail); do not
+  reintroduce a per-session/right-sidebar folder-picker flow.
 
 Profile icons and condensed profile rows offer **Open in new window** and
 **Set as default** in their existing context menus. Opening a profile creates a
@@ -541,16 +543,12 @@ accent retints it too:
 
 - **iMessage bubbles.** The user's own messages are right-aligned,
   fit-content, solid `--dt-primary-solid` with white ink and a tail corner.
-- **Launcher tiles.** Sidebar destinations sit in a two-up grid of tiles with a
-  tinted icon well; the active tile's well fills with the accent.
 - **Segmented controls.** Sidebar pane tabs and page tabs are pills in a well.
 - **Capsule composer** that rings with the accent on focus, and Sora display
   type with a blue gradient on the greeting.
 
 ### Layout
 
-- **Launcher sidebar.** *New session* is the one full-width call to action;
-  every other destination is a tile (`data-slot='sidebar-launcher'`).
 - **Hero page headers.** `PageSearchShell` takes a `title`: a large page title,
   then a left-aligned row of `SegmentedTabs` (a sliding glider measured from
   the active option), search and the trailing action.
@@ -613,9 +611,9 @@ long transcript or a busy terminal.
 
 - Keyboard ownership follows focus. The focused surface wins its keys; shell
   shortcuts must not steal a terminal's or editor's bindings.
-- Focusing the Sessions sidebar preserves the last active chat's visual emphasis.
-  Dimming still distinguishes session panes; sidebar navigation must not desaturate
-  the chat or transfer its active highlight to a hidden primary tab.
+- Focusing a side pane (Bots, Dashboard) preserves the last active chat's visual
+  emphasis. Dimming still distinguishes session panes; side-pane navigation must not
+  desaturate the chat or transfer its active highlight to a hidden primary tab.
 - Focused and hovered chat panes both retain full color and opacity. Only panes
   that are neither focused nor hovered recede, with 20% desaturation.
 - Register global shortcuts through the shared layer, not ad-hoc listeners.

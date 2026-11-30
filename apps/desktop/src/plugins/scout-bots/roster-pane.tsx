@@ -1,5 +1,16 @@
-import { host, useI18n, useValue } from '@scout/plugin-sdk'
-import { useEffect, useRef, useState } from 'react'
+import {
+  Button,
+  host,
+  NeedsYouInbox,
+  type NeedsYouTarget,
+  type PhoneHomeProps,
+  PIXEL_PALETTE,
+  PixelBot,
+  pixelShapeString,
+  useI18n,
+  useValue
+} from '@scout/plugin-sdk'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { BotRow } from './bot-row'
 import {
@@ -7,6 +18,7 @@ import {
   $botsPaneVisible,
   $focusedBotOwner,
   $openBotChat,
+  $rosterCreateRequest,
   $rosterHydrated,
   $selectedRosterHydrated,
   $selectedRosterKey,
@@ -15,6 +27,7 @@ import {
   parseRosterKey,
   saveSelectedRosterBot
 } from './bot-state'
+import { isCanonicalChatOnScreen } from './canonical-chat'
 /**
  * The Bots pane itself: the roster's selection reconciliation, the
  * workspace-ownership reads its lifecycle keys off, and the pane that lists
@@ -39,7 +52,9 @@ import { $groupMainTabsRev, shouldRenderGroupChatInPane } from './group-panes'
 import { $activeGroupMemberKeys } from './group-presence'
 import { $showHiddenBots, isBotHidden } from './hidden-bots'
 import { useBots } from './i18n'
-import { $activityToasts } from './roster-actions'
+import { BotMessageSearch } from './message-search'
+import { PhoneRosterContext } from './phone-roster'
+import { $activityToasts, openRosterBot } from './roster-actions'
 import { renderRosterContent } from './roster-pane-content'
 import { deriveRosterPresentation, deriveRosterRows, sortRosterBots } from './roster-pane-derivation'
 import { renderRosterDialogs } from './roster-pane-dialogs'
@@ -228,7 +243,9 @@ function useReconcileRosterOwner(
   }, [data, error, selectionHydrated, roster, sourceSnapshot, allMeta])
 }
 
-export function BotsPane() {
+/** The roster. `phone` renders it as the phone's home list (core's PHONE_HOME_AREA): the phone's
+ *  own search field and compose menu stand in for the toolbar, and an open leaves the list. */
+export function BotsPane({ phone }: { phone?: PhoneHomeProps } = {}) {
   const { t } = useI18n()
   const b = useBots()
   const { data, error, isLoading, refetch } = useRoster()
@@ -254,7 +271,26 @@ export function BotsPane() {
   const [sectionDialog, setSectionDialog] = useState<SectionDialogState>(null)
 
   const [grouping, setGrouping] = useState<null | RosterRow>(null)
-  const [query, setQuery] = useState('')
+  const [paneQuery, setQuery] = useState('')
+  const query = phone ? phone.query : paneQuery
+  const onOpened = phone?.onOpened
+  const phoneRoster = useMemo(() => (onOpened ? { onOpened } : null), [onOpened])
+  const createRequest = useValue($rosterCreateRequest)
+
+  // Compose on a phone asks for a create dialog from outside the pane; answer it once.
+  useEffect(() => {
+    if (!createRequest) {
+      return
+    }
+
+    $rosterCreateRequest.set(null)
+
+    if (createRequest === 'bot') {
+      setCreateOpen(true)
+    } else {
+      setGroupCreateOpen(true)
+    }
+  }, [createRequest])
   const [rowKindFilter, setRowKindFilter] = useState<RosterKindFilter>('all')
   const [activityFilter, setActivityFilter] = useState<RosterActivityFilter>('all')
   const [gatewayFilter, setGatewayFilter] = useState('all')
@@ -435,6 +471,19 @@ export function BotsPane() {
     />
   )
 
+  // The row is the one open path for a bot; a phone also leaves its list once the chat is there.
+  const openBot = (bot: RosterRow) =>
+    void openRosterBot(bot).then(opened => {
+      if (opened) {
+        onOpened?.()
+      }
+    })
+
+  const openGroup = (group: string) => {
+    openGroupChat(group)
+    onOpened?.()
+  }
+
   const renderGroupRow = (row: { members: GroupMember[]; name: string }) => (
     <RosterGroupRowView
       active={groupChatName === row.name}
@@ -447,7 +496,7 @@ export function BotsPane() {
       members={row.members}
       onDisband={setDeletingGroup}
       onNewSection={target => setSectionDialog({ group: target, mode: 'create' })}
-      onOpen={openGroupChat}
+      onOpen={openGroup}
       sortedGroupRows={sortedGroupRows}
     />
   )
@@ -468,81 +517,135 @@ export function BotsPane() {
       sortedGroupRows
     })
 
+  const realBots = roster.filter(bot => !bot?.ghost)
+
+  // Only once the roster is in: an empty list while it loads is not "just Scout".
+  const onlyThePrimaryBot =
+    !query && !isLoading && realBots.length > 0 && realBots.every(bot => (bot.name || '').toLowerCase() === 'default')
+
+  // A waiting approval's chat: its bot's row when the session has one (so the bot's chat opens the
+  // way a row click does), else the session itself.
+  const openNeedsYouTarget = ({ owner, storedSessionId }: NeedsYouTarget) => {
+    // With no recorded owner (a chat this window never opened), the request's chat may still be a
+    // bot's canonical Bot Chat: the roster's server-resolved registry row says whose.
+    const bot =
+      (owner
+        ? roster.find(
+            row => row.name === owner.profile && (!row.connectionId || row.connectionId === owner.connectionId)
+          ) || roster.find(row => row.name === owner.profile)
+        : null) || roster.find(row => isCanonicalChatOnScreen(row, storedSessionId))
+
+    if (bot) {
+      openBot(bot)
+    } else {
+      void host.openSession?.(storedSessionId, { intent: 'main' })
+      onOpened?.()
+    }
+  }
+
   return (
-    <div className="flex h-full flex-col">
-      {renderRosterToolbar({
-        b,
-        activityToasts,
-        activeSourceRoster,
-        roster,
-        setCreateOpen,
-        setGroupCreateOpen,
-        setSectionDialog,
-        showRosterTools,
-        showRosterSearch,
-        showRosterFilters,
-        query,
-        setQuery,
-        activeFilterCount,
-        gatewayOptions,
-        rowKindFilter,
-        setRowKindFilter,
-        activityFilter,
-        setActivityFilter,
-        gatewayFilter,
-        setGatewayFilter
-      })}
-      {renderRosterContent({
-        b,
-        staleNotice,
-        isLoading,
-        initialRosterLoading,
-        roster,
-        error,
-        gatewayUp,
-        refetch,
-        allBotsHidden,
-        hiddenExpanded,
-        rosterRows,
-        matchingHiddenBots,
-        query,
-        selectedGateway,
-        showGatewaySections,
-        sortedGroupRows,
-        gatewaySections,
-        showHiddenSection,
-        hiddenSectionRef,
-        hasRosterConstraint,
-        hiddenBots,
-        showHiddenRows,
-        hiddenGatewaySections,
-        renderBotRow,
-        renderGroupChatSection,
-        renderGatewaySection,
-        renderUserSections,
-        renderHiddenGatewaySection
-      })}
-      {renderRosterDialogs({
-        b,
-        t,
-        createOpen,
-        setCreateOpen,
-        groupCreateOpen,
-        setGroupCreateOpen,
-        editing,
-        setEditing,
-        deleting,
-        setDeleting,
-        deletingGroup,
-        setDeletingGroup,
-        grouping,
-        setGrouping,
-        sectionDialog,
-        setSectionDialog,
-        roster,
-        activeSourceRoster,
-        refetch
-      })}
-    </div>
+    <PhoneRosterContext.Provider value={phoneRoster}>
+      <div className={phone ? 'flex flex-col' : 'flex h-full flex-col'} data-phone-roster={phone ? '' : undefined}>
+        {phone
+          ? null
+          : renderRosterToolbar({
+              b,
+              activityToasts,
+              activeSourceRoster,
+              roster,
+              setCreateOpen,
+              setGroupCreateOpen,
+              setSectionDialog,
+              showRosterTools,
+              showRosterSearch,
+              showRosterFilters,
+              query,
+              setQuery,
+              activeFilterCount,
+              gatewayOptions,
+              rowKindFilter,
+              setRowKindFilter,
+              activityFilter,
+              setActivityFilter,
+              gatewayFilter,
+              setGatewayFilter
+            })}
+        <NeedsYouInbox onOpen={openNeedsYouTarget} />
+        {renderRosterContent({
+          b,
+          staleNotice,
+          isLoading,
+          initialRosterLoading,
+          roster,
+          error,
+          gatewayUp,
+          refetch,
+          allBotsHidden,
+          hiddenExpanded,
+          rosterRows,
+          matchingHiddenBots,
+          query,
+          selectedGateway,
+          showGatewaySections,
+          sortedGroupRows,
+          gatewaySections,
+          showHiddenSection,
+          hiddenSectionRef,
+          hasRosterConstraint,
+          hiddenBots,
+          showHiddenRows,
+          hiddenGatewaySections,
+          renderBotRow,
+          renderGroupChatSection,
+          renderGatewaySection,
+          renderUserSections,
+          renderHiddenGatewaySection
+        })}
+        <BotMessageSearch onOpen={openBot} query={query} roster={roster} />
+        {onlyThePrimaryBot ? (
+          // A roster of just Scout: invite the first bot of the user's own, the way a new chat app
+          // invites the first conversation.
+          <div className="mx-2.5 mt-3 flex flex-col items-center gap-2 rounded-2xl border border-(--ui-stroke-tertiary) bg-(--ui-bg-secondary)/40 px-4 py-4 text-center">
+            <span className="flex items-end gap-1.5">
+              {(['robot', 'sprout', 'bunny'] as const).map((kind, index) => (
+                <PixelBot
+                  color={PIXEL_PALETTE[[1, 4, 7][index]]}
+                  key={kind}
+                  name={`starter-${kind}`}
+                  shape={pixelShapeString(kind)}
+                  size={28}
+                />
+              ))}
+            </span>
+            <span className="text-[0.8125rem] font-semibold text-foreground">{b.bot.firstBotTitle}</span>
+            <span className="text-[0.75rem] leading-snug text-(--ui-text-tertiary)">{b.bot.firstBotBody}</span>
+            <Button onClick={() => setCreateOpen(true)} size="sm">
+              {b.bot.firstBotAction}
+            </Button>
+          </div>
+        ) : null}
+        {renderRosterDialogs({
+          b,
+          t,
+          createOpen,
+          setCreateOpen,
+          groupCreateOpen,
+          setGroupCreateOpen,
+          editing,
+          setEditing,
+          deleting,
+          setDeleting,
+          deletingGroup,
+          setDeletingGroup,
+          grouping,
+          setGrouping,
+          sectionDialog,
+          setSectionDialog,
+          roster,
+          activeSourceRoster,
+          refetch
+        })}
+      </div>
+    </PhoneRosterContext.Provider>
   )
 }
