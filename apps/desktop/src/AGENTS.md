@@ -83,8 +83,14 @@ dangled or was stolen (rows[0] steals, `last_session` adoptions, transient clear
 onto a cron session). A name cannot dangle; legacy `chat` keys in ui_meta are ignored and dropped.
 **Recency must never win** (#91791 → #92042): canonical Bot Chats are unconditionally hidden from
 every session list, so the bot row is the ONLY door — "newest visible session wins" walls the whole
-relationship off behind a row that previews one session and opens another. Side-chats ("New chat
-with this agent") are not plumbing-titled, stay visible in session lists, and are never the row's target.
+relationship off behind a row that previews one session and opens another. Side sessions (cron
+runs, delegated jobs, "Open recent session") are not plumbing-titled, stay visible in session lists,
+and are never the row's target.
+
+**Bots mode has no blank new-chat page** (`bot-landing.ts`). Landing on the roster opens the
+selected bot's chat unless a bot chat or group already holds the center; after that, any empty
+draft (⌘N, palette New session, closing the chat) gives way to it. There is no "new chat with this
+bot" entry; don't add one back.
 
 **On a phone the roster is the home list.** Core's phone shell (`app/phone/`) lists whatever
 registers on `PHONE_HOME_AREA`; Bot Mode registers the same `BotsPane` (its `phone` variant: the

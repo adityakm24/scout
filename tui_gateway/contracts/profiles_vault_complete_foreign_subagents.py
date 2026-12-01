@@ -176,6 +176,7 @@ class ProfilesListResult(Result):
 
     profiles: list[ProfileRow] = Field(default_factory=list)
     bot_mode_protocol: bool = True
+    group_member_limit: int | None = None  # bot_mode.max_group_members: seats per group chat
 
 
 method("profiles.list", params=ProfilesListParams, result=ProfilesListResult,

@@ -12,6 +12,7 @@ import {
 } from '@scout/plugin-sdk'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
+import { useLandOnSelectedBot } from './bot-landing'
 import { BotRow } from './bot-row'
 import {
   $botChatFocused,
@@ -446,6 +447,28 @@ export function BotsPane({ phone }: { phone?: PhoneHomeProps } = {}) {
   usePublishRosterSnapshot({ data, live, roster, allMeta, activeSourceRoster })
 
   useReconcileRosterOwner(data, error, selectionHydrated, roster, sourceSnapshot, allMeta)
+
+  const paneVisible = useValue($botsPaneVisible)
+  const openBotChat = useValue($openBotChat)
+  const focusedStored = useValue(host.state.focusedStoredSessionId)
+  const activeSession = useValue(host.state.activeSessionId)
+  const landingBot = selectedRosterBot(roster, selectedRosterKey)
+  // Only a bot's own chat or a group holds the center at landing. A side conversation the window
+  // restored from last time (core reopens the last route) gives way to the selected bot's chat.
+  const botChatOnScreen = roster.some(bot => isCanonicalChatOnScreen(bot, focusedStored))
+
+  useLandOnSelectedBot(
+    {
+      visible: paneVisible && !phone,
+      hydrated: rosterHydrated && selectionHydrated,
+      gatewayUp,
+      centerTaken: Boolean(groupChatName || openBotChat || botChatOnScreen),
+      blankCenter: !groupChatName && !openBotChat && !focusedStored && !activeSession,
+      selected:
+        landingBot && botSourceStatus(annotateBotSource(landingBot, sourceSnapshot)).available ? landingBot : null
+    },
+    openRosterBot
+  )
 
   const staleNotice =
     error && !live && roster.length

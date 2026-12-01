@@ -14,8 +14,7 @@ import {
   $focusedBotOwner,
   $pendingBotOpen,
   $selectedRosterKey,
-  focusedRosterOwner,
-  saveSelectedRosterBot
+  focusedRosterOwner
 } from './bot-state'
 import { BotStatusBadge, botStatusLabel, useBotStatus } from './bot-status'
 import { ensureBotMetadata } from './canonical-chat'
@@ -30,7 +29,6 @@ import {
   botSelectionKey,
   botSourceStatus,
   isDefaultBot,
-  newBotChat,
   ROSTER_KEY,
   saveBotMeta
 } from './data'
@@ -45,7 +43,7 @@ import { usePhoneRoster } from './phone-roster'
 import { duplicateBot } from './profile-ops'
 import { botRecentSession, openBotRecentSession } from './recent-session'
 import { openRosterBot } from './roster-actions'
-import { botRosterMeta, botWorkspaceOwnerKey, setBotsWorkspaceOwner } from './routing'
+import { botRosterMeta } from './routing'
 import {
   A2A_PREFIX_RE,
   botCanonicalSessionId,
@@ -454,15 +452,6 @@ export function BotRow({ bot, onDelete, onEdit, onGroup, onNewSection, showHandl
           {b.bot.duplicate}
         </ContextMenuItem>
         <ContextMenuSeparator />
-        <ContextMenuItem
-          onSelect={() => {
-            saveSelectedRosterBot(bot)
-            setBotsWorkspaceOwner(botWorkspaceOwnerKey(bot), bot)
-            newBotChat(bot)
-          }}
-        >
-          {b.bot.newChatWith}
-        </ContextMenuItem>
         {/* Click-to-latest (#93054): the freshest listed session — a cron run,
             a delegated job, a side thread — without moving the row click off
             the canonical Bot Chat. */}

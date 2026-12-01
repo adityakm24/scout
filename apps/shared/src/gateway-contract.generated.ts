@@ -1346,6 +1346,7 @@ export interface ProfilesListParams {
 export interface ProfilesListResult {
   profiles?: ProfileRow[]
   bot_mode_protocol?: boolean
+  group_member_limit?: number | null
 }
 /** One roster row; the session fields are present only with ``include_sessions``. */
 export interface ProfileRow {
