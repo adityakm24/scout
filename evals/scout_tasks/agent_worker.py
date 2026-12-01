@@ -140,12 +140,17 @@ def build_agent(spec: Dict[str, Any], world: Dict[str, Any], effects: Effects):
             pass
     cfg = load_config()
     runtime = resolve_runtime_provider(requested="anthropic", target_model=spec["model"])
+    disabled = list(tui._load_disabled_toolsets() or [])
+    if world.get("unattended"):  # a cron run gets the scheduler's denylist (no clarify, no cronjob)
+        from cron.scheduler import _resolve_cron_disabled_toolsets
+
+        disabled += [t for t in _resolve_cron_disabled_toolsets(cfg) if t not in disabled]
     return AIAgent(
         model=spec["model"], max_iterations=spec.get("max_iterations", 40), provider=runtime.get("provider"),
         requested_provider=runtime.get("requested_provider"), base_url=runtime.get("base_url"),
         api_key=runtime.get("api_key"), api_mode=runtime.get("api_mode"), quiet_mode=True,
         reasoning_config=resolve_reasoning_config(cfg, spec["model"]),
-        enabled_toolsets=tui._load_enabled_toolsets("desktop"), disabled_toolsets=tui._load_disabled_toolsets(),
+        enabled_toolsets=tui._load_enabled_toolsets("desktop"), disabled_toolsets=disabled,
         platform="desktop", session_id=spec["session_id"], session_db=SessionDB(),
         clarify_callback=clarify_callback(world.get("clarify_answers") or [], effects, default=_clarify_default(spec)),
         device_location_callback=device_location_callback(world),
@@ -171,20 +176,6 @@ def snapshot(home: Path) -> Dict[str, Any]:
             "saved_locations": json.loads(read(locs) or "{}")}
 
 
-def _harness_shims() -> list:
-    """Work around breakage in the shared working tree that the eval must not fix itself. Each shim is
-    active only while the bug exists, and every active shim is listed in result.json."""
-    active = []
-    import agent.anthropic_context_management as acm
-
-    if not hasattr(acm, "apply_compaction_replay"):
-        # agent/anthropic_adapter.py imports it; the module was rewritten without it. With no
-        # compaction blocks in an episode's short history, replay is a no-op.
-        acm.apply_compaction_replay = lambda messages, compaction_active=False: None
-        active.append("agent.anthropic_context_management.apply_compaction_replay missing: no-op shim")
-    return active
-
-
 def main() -> int:
     spec = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     ep_dir, home = Path(spec["dir"]), Path(os.environ["SCOUT_HOME"])
@@ -198,7 +189,6 @@ def main() -> int:
     out: Dict[str, Any] = {"replies": [], "messages": [], "error": None}
     started = time.monotonic()
     try:
-        out["harness_shims"] = _harness_shims()
         seed_state(home, world)
         before = snapshot(home)
         install(world, effects)
@@ -214,6 +204,10 @@ def main() -> int:
         out["tools_offered"] = sorted(t["function"]["name"] for t in (agent.tools or []))
         history = None
         for turn in spec["turns"]:
+            if world.get("unattended"):  # the prompt a cron run sends: run header + the job's task
+                from cron.scheduler_prompt import _build_job_prompt
+
+                turn = _build_job_prompt({"id": "eval-job", "name": "Scheduled task", "prompt": turn})
             result = agent.run_conversation(user_message=turn, conversation_history=history)
             history = list(result.get("messages") or [])
             out["replies"].append(result.get("final_response") or "")

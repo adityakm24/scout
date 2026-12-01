@@ -186,6 +186,16 @@ def _load_anthropic_key_only(credentials_home: str) -> None:
         os.environ["ANTHROPIC_API_KEY"] = key
 
 
+def _pin_today(iso_day: str) -> None:
+    """Move Scout's clock to the suite's day, keeping the time of day and zone."""
+    import datetime as dt
+    import scout_time
+
+    real_now = scout_time.now
+    day = dt.date.fromisoformat(iso_day)
+    scout_time.now = lambda: real_now().replace(year=day.year, month=day.month, day=day.day)
+
+
 def main() -> int:
     spec = json.loads(sys.stdin.readline())
     home = Path(os.environ["SCOUT_HOME"])
@@ -210,9 +220,8 @@ def main() -> int:
         loopback = "127.0.0.1,localhost"
         os.environ.update({"HTTPS_PROXY": gateway.proxy_url, "https_proxy": gateway.proxy_url, "NO_PROXY": loopback,
                            "no_proxy": loopback, "SSL_CERT_FILE": str(gateway.ca_pem)})
-        from evals.scout_tasks.agent_worker import _harness_shims
-
-        out["harness_shims"] = _harness_shims()
+        if spec.get("world_today"):
+            _pin_today(spec["world_today"])
         out["proxy_tools"] = register_proxy_tools(spec["tools"])
         from tools.approval import register_gateway_notify
         from tools.approval_context import set_current_session_key

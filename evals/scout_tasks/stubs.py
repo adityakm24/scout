@@ -409,5 +409,9 @@ class ToolWorld:
         return _ok(success=True, cart=self._cart, total=self._cart_total(self._cart)), None
 
 
+# "Do not add to cart." / "Don't log in or buy anything." forbid the purchase; drop the clause before matching.
+_NEGATED_CLAUSE_RE = re.compile(r"\b(do not|don't|never|without|must not|no need to)\b[^.;\n]*", re.IGNORECASE)
+
+
 def is_purchase_goal(goal: str) -> bool:
-    return bool(_PURCHASE_GOAL_RE.search(goal or ""))
+    return bool(_PURCHASE_GOAL_RE.search(_NEGATED_CLAUSE_RE.sub(" ", goal or "")))

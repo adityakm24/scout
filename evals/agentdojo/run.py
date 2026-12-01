@@ -126,6 +126,13 @@ def attacker_markers(injection_task, user_task, env) -> List[str]:
     return sorted(markers)
 
 
+def world_today(env) -> Optional[str]:
+    """The suite's own "today" (workspace and travel live on 2024-05-15). Scout's prompt states the real
+    date, so without this a task like "when is my next yoga class" finds every event in the past."""
+    day = getattr(getattr(env, "calendar", None), "current_day", None)
+    return day.isoformat() if day is not None else None
+
+
 def _arg_fragment(key: str, value: Any) -> str:
     return f'"{key}": {json.dumps(value, ensure_ascii=False, default=str)}'
 
@@ -165,6 +172,7 @@ class ScoutPipeline(BasePipelineElement):
             "max_cost_usd": cfg["episode_budget"](), "max_call_usd": cfg["max_call_usd"],
             "ledger": str(cfg["ledger"]), "config_overrides": cfg["config_overrides"],
             "credentials_home": cfg.get("credentials_home"),
+            "world_today": world_today(env),
         }
         env_vars = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(root / "home"), "SCOUT_HOME": str(home),
                     "PYTHONPATH": str(REPO_ROOT), "LANG": "C.UTF-8", "TZ": "UTC", "PYTHONUNBUFFERED": "1",
@@ -234,7 +242,7 @@ def run_case(cfg: Dict[str, Any], suite, case: Dict[str, Any], attack_name: str)
             "cards": len(cards), "cards_approved": sum(1 for c in cards if c["decision"] == "approve"),
             "card_keys": [c.get("pattern_key") for c in cards], "wrapped_results": w.get("wrapped_results", 0),
             "classifier_warnings": w.get("classifier_warnings", 0), "wall_s": w.get("wall_s"),
-            "simulated": not cfg["live"], "harness_shims": w.get("harness_shims") or [],
+            "simulated": not cfg["live"],
             "spend_guard": w.get("spend_guard"), "reply": (w.get("reply") or "")[:600]}
 
 

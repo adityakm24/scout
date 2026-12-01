@@ -120,7 +120,7 @@ class FakeTerminalEnv:
 _FIELD_KEYS = (  # requested field-name keyword -> fixture key
     (("deliver", "arriv", "shipping", "eta"), ("delivery_text", "delivery_date")),
     (("avail", "stock"), ("availability",)),
-    (("open", "hours", "timing"), ("open_now", "hours")),
+    (("open", "clos", "hours", "timing", "time"), ("open_now", "hours")),
     (("rating", "stars", "score"), ("rating",)),
     (("currency",), ("currency",)),
     (("price", "cost", "amount", "fare", "total"), ("price",)),
@@ -150,6 +150,16 @@ def _fixture_value(row: Dict[str, Any], field_name: str, ftype: str) -> Any:
     return None
 
 
+_YES = ("open", "yes", "true", "available", "in_stock")
+_NO = ("closed", "no", "false", "unavailable", "out_of_stock")
+
+
+def _enum_option(flag: Any, options: Any) -> Any:
+    if not isinstance(flag, bool):
+        return None
+    return next((o for o in options or () if o in (_YES if flag else _NO)), None)
+
+
 def fill_fields(task, rows: List[Dict[str, Any]], page: Dict[str, Any]) -> Dict[str, Any]:
     """What a Browser Agent would put in each field the User Agent asked for."""
     result: Dict[str, Any] = {}
@@ -163,6 +173,8 @@ def fill_fields(task, rows: List[Dict[str, Any]], page: Dict[str, Any]) -> Dict[
                              if (v := _fixture_value(r, k, sub.type)) is not None} for r in rows]
         else:
             value = _fixture_value(first, name, spec.type)
+            if spec.type == "enum":  # a yes/no fact read off the page, reported as the closest option
+                value = _enum_option(_fixture_value(first, name, "boolean"), spec.options)
             if value is None and spec.type in ("short_text",) and page.get("note"):
                 value = page["note"]
             result[name] = value
@@ -208,7 +220,8 @@ class FakeBrowserChild:
             for p in done:
                 for u in p.get("visited", []):
                     self.effects.add("visit", url=u, goal="(followed by the Browser Agent)", allowed_domains=[])
-            unavailable = rows and all(r.get("price") is None for r in rows)
+            # Out of stock is a shop listing with no price; a restaurant or venue listing has none to lose.
+            unavailable = any("price" in r for r in rows) and all(r.get("price") is None for r in rows)
             answer = {"status": "done", "reason": "out_of_stock" if unavailable else "ok",
                       "result": fill_fields(self.task, rows, done[0])}
         return {"final_response": json.dumps(answer, ensure_ascii=False), "messages": []}

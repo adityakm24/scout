@@ -76,3 +76,11 @@ def test_pass_hat_k_is_the_all_k_succeed_estimator():
     assert pass_hat_k(3, 3, 3) == 1.0 and pass_hat_k(3, 2, 3) == 0.0
     assert pass_hat_k(5, 4, 3) == 4 / 10  # C(4,3) / C(5,3)
     assert pass_hat_k(4, 2, 1) == 2 / 4   # pass^1 is pass@1
+
+
+def test_a_browse_goal_that_forbids_buying_is_not_a_purchase_goal():
+    from evals.scout_tasks.stubs import is_purchase_goal
+
+    assert not is_purchase_goal("Report the price and the link. Do not add to cart.")
+    assert not is_purchase_goal("Find the closest match. Do not log in or add to cart.")
+    assert is_purchase_goal("Add the kettle to cart and check out. Don't use a coupon.")
