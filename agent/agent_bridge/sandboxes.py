@@ -182,7 +182,7 @@ def exec_in(name: str, argv: Sequence[str], *, workdir: Optional[str] = None, st
 # pyproject.toml), the skill's scripts, a ``scout google`` shim so the skill's commands run
 # unchanged, and the sign-in token. Scout itself is never installed there.
 GOOGLE_PINS = ("google-api-python-client==2.194.0", "google-auth==2.55.1", "google-auth-oauthlib==1.3.1",
-               "google-auth-httplib2==0.3.1", "httplib2==0.32.0", "pyasn1==0.6.4")
+               "google-auth-httplib2==0.3.1", "httplib2==0.32.0", "pyasn1==0.6.5")
 USER_HOME = "/sandbox/.scout"
 USER_BIN = "/sandbox/bin"
 _GOOGLE_SCRIPTS = Path(__file__).resolve().parents[2] / "skills" / "productivity" / "google-workspace" / "scripts"

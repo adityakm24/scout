@@ -22,6 +22,7 @@ import {
   type IpcMainInvokeEvent,
   Menu,
   type MenuItemConstructorOptions,
+  nativeImage,
   nativeTheme,
   powerMonitor,
   powerSaveBlocker,
@@ -81,6 +82,7 @@ import { detectBundleSkew } from './bundle-skew'
 import { detectBundleSwap, readBundleSwapStamp } from './bundle-swap'
 import { registerChatOnboardingWindow } from './chat-onboarding-window'
 import { provisionCliLinks } from './cli-provision'
+import { readClipboardImagePng } from './clipboard-image'
 import { installCommandScreenshot } from './command-screenshot'
 import { composerImageTimestamp } from './composer-image-name'
 import { writeComposerPaste } from './composer-paste'
@@ -5567,8 +5569,10 @@ function installMediaPermissions() {
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback, details) => {
     if (permission === 'geolocation') {
       callback(true)
+
       return
     }
+
     callback(isMediaCapturePermission(permission, details))
   })
 
@@ -9883,8 +9887,8 @@ ipcMain.handle('scout:selectPaths', async (_event, options: any = {}) => {
   return result.filePaths
 })
 
-ipcMain.handle('scout:writeClipboard', (_event, text) => {
-  clipboard.writeText(String(text || ''))
+ipcMain.handle('scout:writeClipboard', async (_event, text) => {
+  await clipboard.writeText(String(text || ''))
 
   return true
 })
@@ -9996,10 +10000,13 @@ ipcMain.handle('scout:savePastedText', async (_event, payload) => {
 })
 
 ipcMain.handle('scout:saveClipboardImage', async () => {
-  const image = clipboard.readImage()
+  const png = await readClipboardImagePng(
+    () => clipboard.read(),
+    bytes => nativeImage.createFromBuffer(bytes).toPNG()
+  ).catch(() => null)
 
-  if (image && !image.isEmpty()) {
-    return writeComposerImage(image.toPNG(), '.png')
+  if (png) {
+    return writeComposerImage(png, '.png')
   }
 
   // WSL2/WSLg doesn't bridge clipboard *images* from the Windows host to the

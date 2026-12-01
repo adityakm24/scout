@@ -190,6 +190,7 @@ def _fake_response(status, url, body):
     resp = MagicMock()
     resp.status_code = status
     resp.request = SimpleNamespace(url=url)
+    resp.next_request = None  # not a redirect; the SDK (mcp>=2.2) follows same-origin redirects
 
     async def _aread():
         return body

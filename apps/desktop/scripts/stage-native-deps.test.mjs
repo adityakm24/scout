@@ -405,7 +405,7 @@ test('validation rejects a staged binary with the wrong platform magic', () => {
 // ─── stageGetWindowsInto tests ──────────────────────────────────────
 
 /** Create a minimal fake get-windows source tree in a temp dir. */
-function makeFakeGetWindows(srcRoot, { version = '9.3.0', bindings = [] } = {}) {
+function makeFakeGetWindows(srcRoot, { version = '10.0.0', bindings = [] } = {}) {
   fs.mkdirSync(join(srcRoot, 'lib'), { recursive: true })
   fs.writeFileSync(join(srcRoot, 'package.json'), JSON.stringify({ name: 'get-windows', version, main: 'index.js' }))
   fs.writeFileSync(join(srcRoot, 'index.js'), 'export {};')
@@ -624,7 +624,7 @@ test('staging refuses a get-windows version the lib/windows.js rewrite was not v
 
     assert.throws(
       () => stageGetWindowsInto(srcRoot, destRoot, { platform: 'darwin' }),
-      /verified against 9\.3\.0/
+      /verified against 10\.0\.0/
     )
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true })

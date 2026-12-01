@@ -460,20 +460,22 @@ const getAddon = () => {
 \t};
 };
 
+// Upstream (10.0.0) normalizes the addon's "no result" null, and the stub's undefined, to the
+// public API's undefined / [].
 export async function activeWindow() {
-\treturn getAddon().getActiveWindow();
+\treturn getAddon().getActiveWindow() ?? undefined;
 }
 
 export function activeWindowSync() {
-\treturn getAddon().getActiveWindow();
+\treturn getAddon().getActiveWindow() ?? undefined;
 }
 
 export function openWindows() {
-\treturn getAddon().getOpenWindows();
+\treturn getAddon().getOpenWindows() ?? [];
 }
 
 export function openWindowsSync() {
-\treturn getAddon().getOpenWindows();
+\treturn getAddon().getOpenWindows() ?? [];
 }
 `
 
@@ -503,7 +505,7 @@ function resolveGetWindowsRoot(appRoot = projectRoot) {
  * a Windows host — cross-platform packs already can't happen, see
  * stageNodePtyInto), Linux nothing (it shells out to xprop at runtime).
  */
-const GET_WINDOWS_VERSION = '9.3.0'
+const GET_WINDOWS_VERSION = '10.0.0'
 
 export function stageGetWindowsInto(
   srcRoot,
@@ -596,7 +598,7 @@ export function stageGetWindowsInto(
       bindingDirs = scanBindingDirs()
     }
     if (bindingDirs.length === 0) {
-      // get-windows 9.3.0 publishes win32 prebuilds for ia32/x64 only, and a
+      // get-windows 10.0.0 publishes win32 prebuilds for ia32/x64 only, and a
       // half-extracted install (#90829) can leave even those without one. The
       // staged windows.js deliberately fails soft when binding/ is absent, so
       // preserve the desktop build and disable only window enumeration.
