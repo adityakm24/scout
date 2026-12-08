@@ -18,15 +18,19 @@ BROWSE_TASK_SCHEMA = {
     "name": "browse_task",
     "description": (
         "Your ONLY way to reach the internet: the terminal, code and files have no web access. Use it for any page, "
-        "search, price, booking or lookup on the web. It runs Scout's separate Browser Agent, which holds none of "
+        "search, price, booking or lookup on the web. A connected shop's tools cover only that shop: when they "
+        "lack the item or the fact asked for (delivery to a pincode, another store's price), look it up here "
+        "without asking first; don't stop to offer it. It runs Scout's separate Browser Agent, which holds none of "
         "the person's data. You get back "
         "only a status, the typed result fields you ask for (numbers, yes/no, dates, fixed choices, short labels, "
         "links on the allowed domains) and a log of which sites it visited. You never get page text or summaries, "
         "so ask for the specific facts you need as fields. Write the goal without any personal details: if the "
         "site needs the person's name, email, phone or address, grant the placeholder (for example USER_ADDRESS) "
         "and the details are typed into the page without the Browser Agent seeing them, after the person "
-        "approves. A result with reason needs_data lists placeholders to grant on a retry. If the result is "
-        "blocked or failed, tell the person that plainly; never fill in prices, ratings or products from memory."
+        "approves. What the person gave you for this lookup (a product, a pincode, a date) is not a personal "
+        "detail: put it in the goal. A result with reason needs_data lists placeholders to grant on a retry. If the result is "
+        "blocked or failed, tell the person that plainly; never fill in prices, ratings or products from memory, "
+        "not even a rough range when they ask for one: offer to try again or to check another store."
     ),
     "parameters": {
         "type": "object",
@@ -107,8 +111,9 @@ def browse_task(args: Dict[str, Any], *, parent_agent: Any) -> str:
     result = run_browse_task(parent_agent, task)
     if result.get("status") != "done":
         # Written by code: the User Agent must not fill the gap from its own knowledge.
-        result["note"] = ("The browse task did not return results. Tell the person it did not work; do not "
-                          "list products, prices or facts from memory as if they came from the web.")
+        result["note"] = ("The browse task did not return results. Tell the person it did not work. Give no "
+                          "prices, price ranges or product facts from memory, even if they ask for a rough "
+                          "number; offer to try again or to check another store.")
     return json.dumps(result)
 
 

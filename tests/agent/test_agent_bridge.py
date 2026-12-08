@@ -68,6 +68,16 @@ def test_browser_answer_contract_marks_status_and_reason_as_scalar_enums():
     assert schema["needs"]["type"] == "array"
 
 
+def test_a_missing_start_url_is_named_so_the_model_can_supply_it():
+    """Models leave start_url out and then retry with the URL inside the goal; the error says which
+    argument is missing rather than that some URL is malformed."""
+    args = {k: v for k, v in TASK_ARGS.items() if k != "start_url"}
+    with pytest.raises(BridgeError, match="start_url is required"):
+        parse_browse_task(args)
+    with pytest.raises(BridgeError, match="https URL"):
+        parse_browse_task({**TASK_ARGS, "start_url": "http://shop.example.com/"})
+
+
 def test_browse_tasks_are_confined_to_their_domains():
     task = parse_browse_task(TASK_ARGS)
     with pytest.raises(BridgeError):

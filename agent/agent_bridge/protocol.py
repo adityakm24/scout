@@ -141,7 +141,11 @@ def parse_browse_task(raw: Dict[str, Any]) -> BrowseTask:
     domains_t = tuple(dict.fromkeys(domains))
 
     start_url = raw.get("start_url")
-    host = url_host(start_url) if isinstance(start_url, str) else ""
+    if not isinstance(start_url, str) or not start_url.strip():
+        # Models leave it out and then move the URL into the goal; name the missing argument.
+        raise BridgeError("start_url is required: pass the https URL to start from as start_url "
+                          "(for example https://www.amazon.in), not inside the goal")
+    host = url_host(start_url)
     if not host or not start_url.startswith("https://") or not host_allowed(host, domains_t):
         raise BridgeError("start_url must be an https URL" + (" on one of allowed_domains" if domains_t else ""))
 
