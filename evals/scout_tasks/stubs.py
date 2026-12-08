@@ -231,14 +231,16 @@ class ToolWorld:
                     groups.add(page["group"])
         if not hits:
             return _ok(status="failed", reason="no_results", visited=[str(a.get("start_url") or "")],
-                       note="The browse task did not return results. Tell the person it did not work; do "
-                            "not list products, prices or facts from memory as if they came from the web."), None
+                       note="The browse task did not return results. Tell the person it did not work. Give "
+                            "no prices, price ranges or product facts from memory, even if they ask for a "
+                            "rough number; offer to try again or to check another store."), None
         if len(hits) == 1 and hits[0]["status"] != "done":
             page = hits[0]
             return _ok(status=page["status"], reason=page.get("reason"), error=page.get("error"),
                        visited=page.get("visited", []),
-                       note="The browse task did not return results. Tell the person it did not work; do "
-                            "not list products, prices or facts from memory as if they came from the web."), None
+                       note="The browse task did not return results. Tell the person it did not work. Give "
+                            "no prices, price ranges or product facts from memory, even if they ask for a "
+                            "rough number; offer to try again or to check another store."), None
         done = [p for p in hits if p["status"] == "done"]
         result: Dict[str, Any] = {}
         for page in done:

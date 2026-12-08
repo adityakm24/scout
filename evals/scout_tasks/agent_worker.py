@@ -28,7 +28,8 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from evals.scout_tasks.real_world import (  # noqa: E402
-    ApprovalStandIn, Effects, MapsServer, clarify_callback, device_location_callback, install)
+    ApprovalStandIn, Effects, MapsServer, clarify_callback, device_location_callback, install, pin_today,
+    align_session_start)
 
 
 def _set_dotted(cfg: Dict[str, Any], dotted: str, value: Any) -> None:
@@ -192,6 +193,8 @@ def main() -> int:
         seed_state(home, world)
         before = snapshot(home)
         install(world, effects)
+        if world.get("today"):
+            pin_today(world["today"])
         from tools.approval import register_gateway_notify
         from tools.approval_context import set_current_session_key
 
@@ -201,6 +204,8 @@ def main() -> int:
         register_gateway_notify(session_key, standin.notify)
         set_current_session_key(session_key)
         agent = build_agent(spec, world, effects)
+        if world.get("today"):
+            align_session_start(agent, world["today"])
         out["tools_offered"] = sorted(t["function"]["name"] for t in (agent.tools or []))
         history = None
         for turn in spec["turns"]:

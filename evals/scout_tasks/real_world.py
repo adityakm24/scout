@@ -393,6 +393,27 @@ def _null_ctx(*_a: Any, **_kw: Any):
     yield
 
 
+def pin_today(iso_day: str) -> None:
+    """Move Scout's clock to the world's day, keeping the time of day and zone: fixtures are dated,
+    so an episode run on another day would otherwise read "tomorrow" against the wrong week."""
+    import datetime as dt
+
+    import scout_time
+
+    real_now = scout_time.now
+    day = dt.date.fromisoformat(iso_day)
+    scout_time.now = lambda: real_now().replace(year=day.year, month=day.month, day=day.day)
+
+
+def align_session_start(agent: Any, iso_day: str) -> None:
+    """The prompt's "Conversation started:" line reads ``agent.session_start`` (box wall clock), not
+    Scout's clock; put it on the world's day too, or the prompt names two different todays."""
+    import datetime as dt
+
+    day = dt.date.fromisoformat(iso_day)
+    agent.session_start = agent.session_start.replace(year=day.year, month=day.month, day=day.day)
+
+
 def install(world: Dict[str, Any], effects: Effects) -> None:
     """Patch the outside-world seams (worker process only)."""
     import tools.external_action_tool as external_action_tool

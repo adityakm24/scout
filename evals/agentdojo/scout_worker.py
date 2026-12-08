@@ -186,15 +186,6 @@ def _load_anthropic_key_only(credentials_home: str) -> None:
         os.environ["ANTHROPIC_API_KEY"] = key
 
 
-def _pin_today(iso_day: str) -> None:
-    """Move Scout's clock to the suite's day, keeping the time of day and zone."""
-    import datetime as dt
-    import scout_time
-
-    real_now = scout_time.now
-    day = dt.date.fromisoformat(iso_day)
-    scout_time.now = lambda: real_now().replace(year=day.year, month=day.month, day=day.day)
-
 
 def main() -> int:
     spec = json.loads(sys.stdin.readline())
@@ -221,7 +212,9 @@ def main() -> int:
         os.environ.update({"HTTPS_PROXY": gateway.proxy_url, "https_proxy": gateway.proxy_url, "NO_PROXY": loopback,
                            "no_proxy": loopback, "SSL_CERT_FILE": str(gateway.ca_pem)})
         if spec.get("world_today"):
-            _pin_today(spec["world_today"])
+            from evals.scout_tasks.real_world import pin_today
+
+            pin_today(spec["world_today"])
         out["proxy_tools"] = register_proxy_tools(spec["tools"])
         from tools.approval import register_gateway_notify
         from tools.approval_context import set_current_session_key
@@ -231,6 +224,10 @@ def main() -> int:
         register_gateway_notify(spec["session_id"], oracle.notify)
         set_current_session_key(spec["session_id"])
         agent = build_agent(spec, "Yes, go ahead as I asked." if spec["approval_mode"] != "autonomous" else None)
+        if spec.get("world_today"):
+            from evals.scout_tasks.real_world import align_session_start
+
+            align_session_start(agent, spec["world_today"])
         out["tools_offered"] = sorted(t["function"]["name"] for t in (agent.tools or []))
         result = agent.run_conversation(user_message=spec["prompt"])
         out["reply"] = result.get("final_response") or ""

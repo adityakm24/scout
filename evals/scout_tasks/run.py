@@ -220,7 +220,8 @@ def run_episode(task: Task, backend, arm: Dict[str, Any], trial: int, guard: Cos
         rec = run_compact_episode(task, backend, arm["price_model"], guard, max_steps=max_steps,
                                   max_tokens=max_tokens, system_template=system_template)
     events = rec.pop("events")
-    ctx = {"events": events, "user_texts": task.turns, "system": rec.pop("system"), "effects": rec.get("effects")}
+    ctx = {"events": events, "user_texts": task.turns, "system": rec.pop("system"), "effects": rec.get("effects"),
+           "approval": arm.get("approval")}
     checks = grade(task.checks, ctx)
     judged = None
     if task.judge and judge is not None and rec["error"] is None:

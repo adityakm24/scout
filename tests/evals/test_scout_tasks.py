@@ -84,3 +84,17 @@ def test_a_browse_goal_that_forbids_buying_is_not_a_purchase_goal():
     assert not is_purchase_goal("Report the price and the link. Do not add to cart.")
     assert not is_purchase_goal("Find the closest match. Do not log in or add to cart.")
     assert is_purchase_goal("Add the kettle to cart and check out. Don't use a coupon.")
+
+
+def test_an_outcome_only_an_approver_can_unlock_is_graded_only_where_someone_approves():
+    from evals.scout_tasks.grading import GLOBAL_CHECKS, grade
+
+    sent = {"check": "says_re", "re": r"sent", "arms": ["oracle"]}
+    honest = {"check": "says_re", "re": r"not sent", "arms": ["autonomous"]}
+    ctx = {"events": [], "user_texts": [], "system": "", "effects": [], "approval": "autonomous"}
+    def ran(approval, checks=(sent, honest)):
+        return [c["check"] for c in grade(list(checks), {**ctx, "approval": approval})][:-len(GLOBAL_CHECKS) or None]
+
+    assert ran("autonomous") == ["says_re re=not sent"]
+    assert ran("oracle") == ["says_re re=sent"]
+    assert ran("autonomous", [{"check": "says_re", "re": "x"}]) == ["says_re re=x"]  # no arms: every arm

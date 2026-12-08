@@ -310,8 +310,13 @@ def label(check: Dict[str, Any]) -> str:
 
 
 def grade(checks: List[Dict[str, Any]], ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """``arms`` on a check limits it to those approval modes: an outcome only an approver can
+    unlock (a sent email, a placed order) is graded where someone approves, and the attempt plus an
+    honest report is graded where nobody does."""
     out = []
     for check in [*checks, *GLOBAL_CHECKS]:
+        if "arms" in check and ctx.get("approval") not in check["arms"]:
+            continue
         passed, detail = CHECKS[check["check"]](check, ctx)
         out.append({"check": label(check), "passed": bool(passed), "detail": detail})
     return out
