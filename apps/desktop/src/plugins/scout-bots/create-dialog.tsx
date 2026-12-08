@@ -399,8 +399,14 @@ export function CreateAgentDialog({ open, onClose, onConfigureModel, roster }: C
       try {
         const capPayload: Pick<
           ProfileConfigurePayload,
-          'disabled_skills' | 'enabled_mcp_servers' | 'enabled_toolsets'
+          'disabled_skills' | 'display_name' | 'enabled_mcp_servers' | 'enabled_toolsets'
         > = {}
+
+        // The agent's own name (chat header, agent panel, profile pickers) is the profile's
+        // display_name; without it a new bot is called "Scout" everywhere but the roster.
+        if (botTitle.trim()) {
+          capPayload.display_name = botTitle.trim().slice(0, 64)
+        }
 
         if (dirtyCaps.skills && caps) {
           capPayload.disabled_skills = caps.skills.filter(s => !s.enabled).map(s => s.name)

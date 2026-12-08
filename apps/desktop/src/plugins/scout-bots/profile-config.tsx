@@ -526,6 +526,8 @@ export function emptyAdvancedState(): AdvancedConfigState {
  *  aliases pick up the implicit index signature that requires. */
 export type ProfileConfigurePayload = {
   disabled_skills?: string[]
+  /** The agent's name, as `profiles.describe` reports it ("" clears it). */
+  display_name?: string
   enabled_mcp_servers?: string[]
   enabled_toolsets?: string[]
   model?: string

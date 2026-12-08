@@ -663,7 +663,7 @@ export const en: Translations = {
       reconnecting: 'Reconnecting to Scout…',
       title: "Scout couldn't start",
       description:
-        "Scout' background service didn't come up. Try one of the recovery steps below. Nothing here deletes your chats or settings.",
+        "Scout's background service didn't come up. Try one of the recovery steps below. Nothing here deletes your chats or settings.",
       details: 'Details',
       retry: 'Retry',
       openLogs: 'Open logs',
@@ -721,7 +721,7 @@ export const en: Translations = {
       gatewayAuthFailed:
         'This Scout no longer accepts your saved sign-in. Open Gateways and sign in again (or paste a new access token), then retry.',
       methodNotAllowed:
-        "Scout' background service is out of step with the app, probably after an update. Restart it to fix this.",
+        "Scout's background service is out of step with the app, probably after an update. Restart it to fix this.",
       microphonePermission: 'Microphone permission was denied.',
       openaiRejectedApiKey: "OpenAI didn't accept your API key. Update it in Settings → Keys, then try again.",
       openaiTtsNeedsKey: 'Voice needs an OpenAI key. Add one in Settings → Keys.',
